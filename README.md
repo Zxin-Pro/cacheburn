@@ -37,6 +37,8 @@
 
 ## 界面
 
+<img src="docs/preview.jpg" alt="CacheBurn 运行台界面预览" width="330" />
+
 - **运行台**：薄荷绿大圆环缓存率仪表、六格数据卡（requests / success / input tokens / output tokens / throughput / request rate）、最近 80 次缓存率 sparkline、控制按钮、实时日志。
 - **配置页**：协议切换（OpenAI 兼容 / Anthropic）、Base URL、API Key（可显隐）、模型列表（逗号分隔轮换）、前缀长度 / max_tokens / 并发 / 间隔 / 请求上限滑块与输入框、三个开关（cache_control、模型轮换、后台保活）。
 - 深色科技风配色：墨黑底 `#05090D` + 薄荷 `#3CF2C8` + 琥珀 `#FFB454`。
