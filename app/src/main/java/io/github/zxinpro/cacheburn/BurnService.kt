@@ -3,6 +3,7 @@ package io.github.zxinpro.cacheburn
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * 前台保活 + 通知栏实时状态（缓存率 / 请求数 / token）。
+ * 前台保活 + 通知栏实时状态（缓存率 / 请求数 / token）+ 通知栏「停止」按钮。
  */
 class BurnService : Service() {
 
@@ -45,6 +46,11 @@ class BurnService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            BurnEngine.stop()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (BurnEngine.state.value != EngineState.RUNNING) {
             stopSelf()
             return START_NOT_STICKY
@@ -91,7 +97,25 @@ class BurnService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(contentIntent())
+            .addAction(R.drawable.ic_stop, "停止", stopIntent())
             .build()
+
+    private fun contentIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun stopIntent(): PendingIntent = PendingIntent.getService(
+        this,
+        1,
+        Intent(this, BurnService::class.java).setAction(ACTION_STOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun fmtTokens(n: Long): String = when {
         n >= 1_000_000L -> String.format(Locale.US, "%.2fM", n / 1_000_000.0)
@@ -109,5 +133,6 @@ class BurnService : Service() {
     companion object {
         const val CHANNEL_ID = "cacheburn_service"
         const val NOTIFICATION_ID = 1001
+        const val ACTION_STOP = "io.github.zxinpro.cacheburn.action.STOP"
     }
 }

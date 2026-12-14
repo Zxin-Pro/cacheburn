@@ -54,3 +54,15 @@ class BurnStatsTest {
         assertEquals(510f, s.tokensPerSec, 0.0001f)
     }
 }
+
+class VersionCompareTest {
+
+    @Test
+    fun comparesVersions() {
+        assertTrue(UpdateChecker.compareVersion("v2.0.0", "1.9.9") > 0)
+        assertEquals(0, UpdateChecker.compareVersion("v2.0.0", "2.0.0"))
+        assertTrue(UpdateChecker.compareVersion("v1.2.0", "2.0.0") < 0)
+        assertTrue(UpdateChecker.compareVersion("v2.1.0", "2.0.0") > 0)
+        assertTrue(UpdateChecker.compareVersion("v2.0.1", "2.0.0") > 0)
+    }
+}

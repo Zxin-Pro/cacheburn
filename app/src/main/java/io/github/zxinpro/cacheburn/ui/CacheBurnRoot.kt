@@ -47,7 +47,7 @@ fun CacheBurnRoot() {
     }
 
     LaunchedEffect(state) {
-        view.keepScreenOn = state == EngineState.RUNNING
+        view.keepScreenOn = state == EngineState.RUNNING && config.keepScreenOn
         if (state == EngineState.RUNNING) {
             if (config.keepAlive) {
                 val granted = Build.VERSION.SDK_INT < 33 ||

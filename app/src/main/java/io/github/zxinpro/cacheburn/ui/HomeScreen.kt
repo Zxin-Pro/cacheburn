@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import io.github.zxinpro.cacheburn.BurnConfig
 import io.github.zxinpro.cacheburn.BurnEngine
 import io.github.zxinpro.cacheburn.EngineState
+import io.github.zxinpro.cacheburn.protocolLabel
 import java.util.Locale
 
 @Composable
@@ -71,14 +72,14 @@ fun HomeScreen(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "CACHEBURN",
+                    text = "缓存焚烧炉",
                     color = TextHi,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 2.5.sp,
+                    letterSpacing = 1.5.sp,
                 )
                 Text(
-                    text = "空闲 Token 焚烧炉 · 高缓存命中模式",
+                    text = "CACHEBURN · 高缓存命中模式",
                     color = TextLow,
                     fontSize = 10.sp,
                 )
@@ -108,7 +109,7 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = config.protocol.name,
+                text = protocolLabel(config.protocol),
                 color = TextLow,
                 fontSize = 9.sp,
                 letterSpacing = 1.5.sp,
@@ -124,7 +125,7 @@ fun HomeScreen(
             // -------------------------------------------------------- quick start
             Spacer(Modifier.height(12.dp))
             Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 18.dp) {
-                SectionLabel("QUICK START")
+                SectionLabel("快 速 开 始")
                 Spacer(Modifier.height(10.dp))
                 Text("三步开始空转", color = TextHi, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(12.dp))
@@ -155,7 +156,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StripCell("请求", fmtCount(stats.requests), Mint, Modifier.weight(1f))
                     StripDivider()
-                    StripCell("吞吐 tok/s", fmtCount(stats.tokensPerSec.toLong()), Amber, Modifier.weight(1.1f))
+                    StripCell("速度 次/秒", String.format(Locale.US, "%.2f", stats.requestsPerSec), Amber, Modifier.weight(1.1f))
                     StripDivider()
                     StripCell("用时", fmtElapsed(stats.elapsedMs), Cyan, Modifier.weight(1f))
                     StripDivider()
@@ -174,7 +175,7 @@ fun HomeScreen(
         // ------------------------------------------------------------ sparkline
         Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("CACHE HIT · 最近 80 次", modifier = Modifier.weight(1f))
+                SectionLabel("缓存命中率 · 最近 80 次", modifier = Modifier.weight(1f))
                 Text(
                     text = String.format(Locale.US, "%.1f%%", stats.cacheRate * 100f),
                     color = Mint,
@@ -253,7 +254,7 @@ fun HomeScreen(
         // ------------------------------------------------------------ logs
         Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("LIVE LOG", modifier = Modifier.weight(1f))
+                SectionLabel("运 行 日 志", modifier = Modifier.weight(1f))
                 if (logs.isNotEmpty()) {
                     Text(
                         text = "复制",
@@ -290,7 +291,7 @@ fun HomeScreen(
 
         // ------------------------------------------------------------ footer
         Text(
-            text = "PREFIX ${config.prefixChars} 字符 · MAX_TOKENS ${config.maxTokens} · 并发 ${config.concurrency} · 间隔 ${config.intervalMs}ms",
+            text = "前缀 ${config.prefixChars} 字符 · 每次输出 ${config.maxTokens} · 并发 ${config.concurrency} · 间隔 ${config.intervalMs}ms · ${if (config.stream) "流式" else "非流式"}",
             color = TextLow,
             fontSize = 10.sp,
             fontFamily = FontFamily.Monospace,

@@ -19,6 +19,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -27,11 +28,15 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 enum class EngineState { IDLE, RUNNING, PAUSED }
+
+fun protocolLabel(p: ApiProtocol): String =
+    if (p == ApiProtocol.OPENAI) "OpenAI 兼容" else "Anthropic 协议"
 
 enum class LogLevel { INFO, OK, WARN, ERR }
 
@@ -96,6 +101,11 @@ object BurnEngine {
     private val cacheWriteTokens = AtomicLong(0)
     private val completionTokens = AtomicLong(0)
     private val startAt = AtomicLong(0)
+    private val lastActivityAt = AtomicLong(0)
+    private val warmGuard = AtomicBoolean(false)
+
+    @Volatile
+    private var streamUsageSupported = true
 
     private val logLock = Any()
     private val sampleLock = Any()
@@ -108,6 +118,8 @@ object BurnEngine {
     private var lastModel: String = "—"
 
     private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+    private const val WARM_INTERVAL_MS = 240_000L
 
     // ------------------------------------------------------------------ control
 
@@ -136,6 +148,9 @@ object BurnEngine {
         cacheWriteTokens.set(0)
         completionTokens.set(0)
         startAt.set(SystemClock.elapsedRealtime())
+        lastActivityAt.set(SystemClock.elapsedRealtime())
+        warmGuard.set(false)
+        streamUsageSupported = true
         lastModel = c.models.first()
         _samples.value = emptyList()
         _logs.value = emptyList()
@@ -143,7 +158,7 @@ object BurnEngine {
         _state.value = EngineState.RUNNING
         log(
             LogLevel.INFO,
-            "点火 · ${c.protocol.name} · ${c.concurrency} 并发 · 前缀 ${c.prefixChars} 字符 · 上限 ${if (c.maxRequests > 0) "${c.maxRequests} 次" else "无限"}"
+            "点火 · ${protocolLabel(c.protocol)} · ${if (c.stream) "流式" else "非流式"} · ${c.concurrency} 并发 · 前缀 ${c.prefixChars} 字符 · 上限 ${if (c.maxRequests > 0) "${c.maxRequests} 次" else "无限"}"
         )
 
         runJob = scope.launch {
@@ -330,6 +345,83 @@ object BurnEngine {
         }
     }
 
+    // ------------------------------------------------------------------ models
+
+    data class ModelsResult(val ok: Boolean, val models: List<String>, val message: String)
+
+    /** 自动拉取模型列表：GET {base}/models。 */
+    suspend fun fetchModels(config: BurnConfig): ModelsResult = withContext(Dispatchers.IO) {
+        val c = config.copy(
+            baseUrl = config.baseUrl.trim(),
+            apiKey = config.apiKey.trim(),
+        )
+        if (c.apiKey.isEmpty()) return@withContext ModelsResult(false, emptyList(), "缺少 API Key")
+        if (!c.baseUrl.startsWith("http://") && !c.baseUrl.startsWith("https://")) {
+            return@withContext ModelsResult(false, emptyList(), "Base URL 必须以 http(s):// 开头")
+        }
+        val builder = Request.Builder()
+            .url(resolveModelsUrl(c))
+            .header("User-Agent", "CacheBurn/1.0 (Android)")
+            .get()
+        when (c.protocol) {
+            ApiProtocol.OPENAI -> builder.header("Authorization", "Bearer ${c.apiKey}")
+            ApiProtocol.ANTHROPIC -> {
+                builder.header("x-api-key", c.apiKey)
+                builder.header("anthropic-version", "2023-06-01")
+            }
+        }
+        val call = http.newCall(builder.build())
+        call.timeout().timeout(20, TimeUnit.SECONDS)
+        try {
+            call.execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext ModelsResult(false, emptyList(), "HTTP ${resp.code} · ${composeError(raw)}")
+                }
+                val list = parseModels(raw)
+                if (list.isEmpty()) {
+                    ModelsResult(false, emptyList(), "接口返回了空模型列表")
+                } else {
+                    ModelsResult(true, list, "已拉取 ${list.size} 个模型")
+                }
+            }
+        } catch (e: Exception) {
+            ModelsResult(false, emptyList(), "${e.javaClass.simpleName}: ${e.message ?: ""}")
+        }
+    }
+
+    private fun resolveModelsUrl(c: BurnConfig): String {
+        val base = c.baseUrl.trim().trimEnd('/')
+        return when {
+            base.endsWith("/models") -> base
+            base.endsWith("/chat/completions") -> base.removeSuffix("/chat/completions") + "/models"
+            base.endsWith("/messages") -> base.removeSuffix("/messages") + "/models"
+            base.endsWith("/v1") || base.contains("/v1/") || base.contains("/v1beta") -> "$base/models"
+            else -> "$base/v1/models"
+        }
+    }
+
+    private fun parseModels(raw: String): List<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("data") ?: root.optJSONArray("models")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    when (val item = arr.opt(i)) {
+                        is JSONObject -> {
+                            val id = item.optString("id", item.optString("name", item.optString("model", "")))
+                            if (id.isNotEmpty()) out.add(id)
+                        }
+                        is String -> if (item.isNotEmpty()) out.add(item)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out.toList()
+    }
+
     // ------------------------------------------------------------------ workers
 
     private suspend fun worker(workerId: Int, c: BurnConfig, prefix: String) {
@@ -337,6 +429,7 @@ object BurnEngine {
             when (_state.value) {
                 EngineState.RUNNING -> Unit
                 EngineState.PAUSED -> {
+                    if (c.keepWarm) maybeKeepWarm(c, prefix)
                     delay(150)
                     continue
                 }
@@ -364,7 +457,7 @@ object BurnEngine {
         while (true) {
             val model = pickModel(c, n)
             lastModel = model
-            val suffix = "Cycle #$n · nonce ${nonce(6)} · Reply with the single word: OK"
+            val suffix = suffixFor(c, n)
             val payload = when (c.protocol) {
                 ApiProtocol.OPENAI -> buildOpenAiPayload(c, model, prefix, suffix)
                 ApiProtocol.ANTHROPIC -> buildAnthropicPayload(c, model, prefix, suffix)
@@ -389,13 +482,26 @@ object BurnEngine {
             var retryReason = ""
             try {
                 call.execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
                     if (resp.isSuccessful) {
-                        handleSuccess(c, raw, n, warmup, model)
+                        if (c.stream) {
+                            val u = readStream(resp, c.protocol)
+                            if (u.prompt == 0L && u.completion == 0L) {
+                                logThrottled(LogLevel.WARN, "流式响应未解析到 usage（可在设置里关闭流式输出）")
+                            }
+                            handleUsage(u, n, warmup, model)
+                        } else {
+                            val raw = resp.body?.string().orEmpty()
+                            handleSuccess(c, raw, n, warmup, model)
+                        }
                     } else {
+                        val raw = resp.body?.string().orEmpty()
                         val code = resp.code
                         val transient = code == 408 || code == 429 || code in 500..599
-                        if (transient && attempt < c.maxRetries) {
+                        if (code == 400 && c.stream && streamUsageSupported && raw.contains("stream_options")) {
+                            streamUsageSupported = false
+                            retry = true
+                            retryReason = "上游不支持 stream_options，已自动关闭 include_usage 重试"
+                        } else if (transient && attempt < c.maxRetries) {
                             retry = true
                             retryReason = "HTTP $code"
                             retryWaitMs = parseRetryAfterMs(resp.header("Retry-After"))
@@ -415,6 +521,7 @@ object BurnEngine {
                 }
             } finally {
                 activeCalls.remove(call)
+                lastActivityAt.set(SystemClock.elapsedRealtime())
             }
 
             if (!retry) return
@@ -430,7 +537,10 @@ object BurnEngine {
     }
 
     private fun handleSuccess(c: BurnConfig, raw: String, n: Int, warmup: Boolean, model: String) {
-        val u = parseUsage(raw, c.protocol)
+        handleUsage(parseUsage(raw, c.protocol), n, warmup, model)
+    }
+
+    private fun handleUsage(u: Usage, n: Int, warmup: Boolean, model: String) {
         okCount.incrementAndGet()
         promptTokens.addAndGet(u.prompt)
         cachedTokens.addAndGet(u.cached)
@@ -461,13 +571,105 @@ object BurnEngine {
         return (secs * 1000L).coerceAtLeast(0L)
     }
 
+    /** 读取 SSE 流，累积 usage（流式下 usage 可能分散在多个事件里）。 */
+    private fun readStream(resp: Response, protocol: ApiProtocol): Usage {
+        var prompt = 0L
+        var cached = 0L
+        var cacheWrite = 0L
+        var completion = 0L
+        val source = resp.body?.source() ?: return Usage(0, 0, 0, 0)
+        while (true) {
+            val line = source.readUtf8Line() ?: break
+            if (!line.startsWith("data:")) continue
+            val data = line.removePrefix("data:").trim()
+            if (data.isEmpty() || data == "[DONE]") continue
+            val obj = try {
+                JSONObject(data)
+            } catch (_: Exception) {
+                continue
+            }
+            if (protocol == ApiProtocol.ANTHROPIC) {
+                val u1 = obj.optJSONObject("message")?.optJSONObject("usage")
+                if (u1 != null) {
+                    val input = u1.optLong("input_tokens", 0)
+                    val read = u1.optLong("cache_read_input_tokens", 0)
+                    val write = u1.optLong("cache_creation_input_tokens", 0)
+                    if (input + read + write > 0L) {
+                        prompt = input + read + write
+                        cached = read
+                        cacheWrite = write
+                    }
+                    val out = u1.optLong("output_tokens", 0)
+                    if (out > 0L) completion = out
+                }
+                val u2 = obj.optJSONObject("usage")
+                if (u2 != null) {
+                    val out = u2.optLong("output_tokens", 0)
+                    if (out > completion) completion = out
+                    val input = u2.optLong("input_tokens", 0)
+                    val read = u2.optLong("cache_read_input_tokens", 0)
+                    val write = u2.optLong("cache_creation_input_tokens", 0)
+                    if (input + read + write > 0L) {
+                        prompt = input + read + write
+                        cached = read
+                        cacheWrite = write
+                    }
+                }
+            } else {
+                val u = obj.optJSONObject("usage") ?: continue
+                val p = u.optLong("prompt_tokens", 0)
+                val comp = u.optLong("completion_tokens", 0)
+                if (p > 0L) {
+                    prompt = p
+                    val d = u.optJSONObject("prompt_tokens_details")
+                    var hit = d?.optLong("cached_tokens", 0) ?: 0L
+                    if (hit == 0L) hit = u.optLong("prompt_cache_hit_tokens", 0)
+                    if (hit == 0L) hit = u.optLong("cache_read_input_tokens", 0)
+                    if (hit == 0L) hit = u.optLong("cached_tokens", 0)
+                    cached = hit
+                }
+                if (comp > 0L) completion = comp
+            }
+        }
+        return Usage(prompt, cached, cacheWrite, completion)
+    }
+
+    /** 暂停期间定期补发一条请求，维持上游 prefix cache 不过期。 */
+    private suspend fun maybeKeepWarm(c: BurnConfig, prefix: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastActivityAt.get() < WARM_INTERVAL_MS) return
+        if (!warmGuard.compareAndSet(false, true)) return
+        try {
+            if (_state.value != EngineState.PAUSED) return
+            val n = seq.incrementAndGet()
+            sendOne(c, prefix, n, warmup = false)
+            log(LogLevel.INFO, "保温请求 #$n 已发送（维持前缀缓存）")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 保温失败不计数，等下一个周期
+        } finally {
+            lastActivityAt.set(SystemClock.elapsedRealtime())
+            warmGuard.set(false)
+        }
+    }
+
     // ------------------------------------------------------------------ payloads
 
     private fun buildOpenAiPayload(c: BurnConfig, model: String, prefix: String, suffix: String): String {
         val root = JSONObject()
         root.put("model", model)
         root.put("max_tokens", c.maxTokens)
-        root.put("stream", false)
+        if (c.stream) {
+            root.put("stream", true)
+            if (streamUsageSupported) {
+                val opts = JSONObject()
+                opts.put("include_usage", true)
+                root.put("stream_options", opts)
+            }
+        } else {
+            root.put("stream", false)
+        }
 
         val messages = JSONArray()
         val sys = JSONObject()
@@ -500,6 +702,7 @@ object BurnEngine {
         val root = JSONObject()
         root.put("model", model)
         root.put("max_tokens", c.maxTokens)
+        if (c.stream) root.put("stream", true)
 
         if (c.injectCacheControl) {
             // Anthropic 原生 prompt caching：把固定前缀标成 ephemeral 缓存块
@@ -544,6 +747,17 @@ object BurnEngine {
     private fun pickModel(c: BurnConfig, n: Int): String {
         if (c.models.isEmpty()) return ""
         return if (c.rotateModels) c.models[(n - 1) % c.models.size] else c.models[0]
+    }
+
+    /** 请求尾部（每次变化，位于缓存前缀之后）。输出上限大时让模型写一篇短文，把 token 真正烧起来。 */
+    private fun suffixFor(c: BurnConfig, n: Int): String {
+        val nonceStr = nonce(6)
+        return if (c.maxTokens >= 128) {
+            val chars = (c.maxTokens / 2).coerceIn(60, 12000)
+            "Cycle #$n · nonce $nonceStr · 请写一段约 ${chars} 字的中文短文（科幻场景或技术日志，内容自拟），不要复述或引用前面的内容。"
+        } else {
+            "Cycle #$n · nonce $nonceStr · Reply with the single word: OK"
+        }
     }
 
     private fun nonce(len: Int): String {

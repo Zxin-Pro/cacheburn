@@ -9,7 +9,7 @@
 
 **通用**：支持任意 OpenAI 兼容端点（`/v1/chat/completions`）以及 Anthropic Messages 端点（`/v1/messages`），不绑定任何中转站。API Key 只保存在本机。
 
-📦 **下载 APK**：[Releases · v1.2.0](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 10 MB，minSdk 26 / Android 8.0+）
+📦 **下载 APK**：[Releases · v2.0.0](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
 
 ---
 
@@ -17,15 +17,19 @@
 
 - 一直循环发聊天请求，**固定一段超长前缀**（2k – 32k 字符，逐字节固定、无随机源），只有最后一句 user 消息带「轮次 + nonce」在变；
 - 上游的 prefix cache 只需为第一条请求付一次 `cache_creation`，之后几乎全部 `cache_read` 命中；
-- 实时大仪表盘显示 **CACHE HIT %** + 近 80 次缓存率曲线 + 吞吐 / 请求数 / 输出 token / 成功率；
+- 实时大仪表盘显示 **缓存命中率 %** + 近 80 次缓存率曲线 + 请求数 / 速度 / 用时 / 成功率；
 - 可暂停、继续、停止、限制请求数；支持并发、模型轮换、后台前台服务保活；
-- 双协议：OpenAI 兼容（自动前缀缓存，可选注入 `cache_control`）与 Anthropic Messages（原生 `cache_control: ephemeral`）。
+- 双协议：OpenAI 兼容（自动前缀缓存，可选注入 `cache_control`）与 Anthropic Messages（原生 `cache_control: ephemeral`）；
+- **流式输出**：`stream: true` + `stream_options.include_usage`，逐块读取 SSE 并解析最终 usage（上游不支持 `stream_options` 会自动回退）；
+- **自动拉取模型**：设置页一键 `GET /models`，拉到的模型以 chips 列出，点一下加入 / 移出模型列表；
 - **快速预设**：OpenAI / Anthropic / DeepSeek / OpenRouter / Gemini / Ollama 六个服务商一键填好 Base URL 与默认模型；
 - **测试连接**：设置页一键发一条 16 token 的最小请求，直接告诉你延迟、模型回复或报错原因；
 - **自动重试**：408 / 429 / 5xx / 网络异常指数退避重试（支持 `Retry-After`）；
 - **自动停火**：请求数、Token 总数、时长（分钟）三种上限，到点自动停，防跑飞；
-- **通知栏实时状态**：前台服务通知显示缓存率 / 请求数 / token；
-- **日志一键复制**、首次打开的三步上手引导（未配置时主页显示 Quick Start）；
+- **暂停保温**：暂停时每 4 分钟补发一条请求，维持上游前缀缓存不过期；
+- **通知栏实时状态 + 一键停止**：前台服务通知显示缓存率 / 请求数 / token，并可点「停止」；
+- **检查更新**：设置页查询 GitHub Releases 最新版本并跳转下载；
+- 界面全中文；**日志一键复制**；运行时常亮可关；首次打开的三步上手引导；
 - 点「开始空转」时如果还没填 Key，会直接跳到设置页并提示。
 
 ### 为什么缓存率能这么高
@@ -67,7 +71,7 @@
 | Base URL | `https://api.openai.com/v1` | 会自动补全 `/chat/completions` 或 `/v1/messages` |
 | 模型 | `gpt-4o-mini` | 逗号分隔可填多个；打开「多模型轮换」后按请求轮流 |
 | 固定前缀长度 | 12000 字符 | 越大缓存命中部分越多（同时上下文也更长），范围 2000–32000 |
-| max_tokens | 32 | 每次只让模型回一个 `OK`，把输出成本压到最低 |
+| max_tokens | 512 | 每次输出上限（1–32000）；≥128 时提示词会让模型写约 max_tokens/2 字的短文，把输出 token 真正烧起来 |
 | 并发请求 | 2 | 并发过高可能让缓存未写入就并发 miss，建议 1–4 |
 | 请求间隔 | 250 ms | 0–2000 ms |
 | 请求上限 | 无限 | 留空 = 一直烧 |
@@ -77,6 +81,9 @@
 | cache_control 注入 | 关 | OpenAI 官方请保持关闭；支持 Anthropic 风格缓存的中转站可开启；Anthropic 协议会用到它 |
 | 多模型轮换 | 开 | 多模型各自命中各自的缓存前缀 |
 | 后台保活 | 开 | 前台服务 + 常驻通知，切后台继续空转（Android 13+ 首次会申请通知权限） |
+| 流式输出（SSE） | 开 | `stream: true` + `include_usage`；解码流式 usage，不支持时自动回退 |
+| 暂停保温 | 开 | 暂停期间每 4 分钟补发 1 条，维持上游前缀缓存不过期 |
+| 运行时常亮 | 开 | 空转期间保持屏幕常亮 |
 
 > 小贴士：**先开关并发 → 看预热完成后的第一条日志**。如果你看到 `预热完成 · in 7420 tok · cache 0 tok · write 7420 tok`，紧接着的请求 `cache 7360 tok`，就说明前缀缓存生效了。
 
@@ -106,7 +113,8 @@ app/src/main/java/io/github/zxinpro/cacheburn/
 ├── BurnConfig.kt          # 配置数据类 + SharedPreferences 持久化
 ├── PrefixFactory.kt       # 确定性固定前缀生成（缓存核心）
 ├── BurnEngine.kt          # 空转引擎：预热、并发 worker、usage 解析、统计
-├── BurnService.kt         # 前台服务保活
+├── BurnService.kt         # 前台服务保活 + 通知栏实时状态 / 停止
+├── UpdateChecker.kt       # GitHub Releases 检查更新
 └── ui/
     ├── Theme.kt           # 配色
     ├── UiComponents.kt    # 仪表环 / Sparkline / 按钮 / 卡片 / 输入框

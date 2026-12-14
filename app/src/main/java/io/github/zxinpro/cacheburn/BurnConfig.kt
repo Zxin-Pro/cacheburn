@@ -11,7 +11,9 @@ data class BurnConfig(
     val models: List<String> = listOf("gpt-4o-mini"),
     /** 固定前缀的字符数（中英混合，约 0.62 token / 字符）。 */
     val prefixChars: Int = 12000,
-    val maxTokens: Int = 32,
+    val maxTokens: Int = 512,
+    /** SSE 流式输出（stream: true）；关闭则使用普通一次性响应。 */
+    val stream: Boolean = true,
     val concurrency: Int = 2,
     val intervalMs: Int = 250,
     /** 0 = 无限。 */
@@ -28,6 +30,10 @@ data class BurnConfig(
     val rotateModels: Boolean = true,
     /** 是否启动前台服务保活（App 切到后台后继续空转）。 */
     val keepAlive: Boolean = true,
+    /** 暂停期间每 4 分钟自动补发一条请求，维持上游前缀缓存不过期。 */
+    val keepWarm: Boolean = true,
+    /** 运行期间保持屏幕常亮。 */
+    val keepScreenOn: Boolean = true,
 )
 
 object ConfigStore {
@@ -51,6 +57,7 @@ object ConfigStore {
             models = models,
             prefixChars = p.getInt("prefixChars", d.prefixChars),
             maxTokens = p.getInt("maxTokens", d.maxTokens),
+            stream = p.getBoolean("stream", d.stream),
             concurrency = p.getInt("concurrency", d.concurrency),
             intervalMs = p.getInt("intervalMs", d.intervalMs),
             maxRequests = p.getInt("maxRequests", d.maxRequests),
@@ -60,6 +67,8 @@ object ConfigStore {
             injectCacheControl = p.getBoolean("injectCacheControl", d.injectCacheControl),
             rotateModels = p.getBoolean("rotateModels", d.rotateModels),
             keepAlive = p.getBoolean("keepAlive", d.keepAlive),
+            keepWarm = p.getBoolean("keepWarm", d.keepWarm),
+            keepScreenOn = p.getBoolean("keepScreenOn", d.keepScreenOn),
         )
     }
 
@@ -71,6 +80,7 @@ object ConfigStore {
             .putString("models", c.models.joinToString(","))
             .putInt("prefixChars", c.prefixChars)
             .putInt("maxTokens", c.maxTokens)
+            .putBoolean("stream", c.stream)
             .putInt("concurrency", c.concurrency)
             .putInt("intervalMs", c.intervalMs)
             .putInt("maxRequests", c.maxRequests)
@@ -80,6 +90,8 @@ object ConfigStore {
             .putBoolean("injectCacheControl", c.injectCacheControl)
             .putBoolean("rotateModels", c.rotateModels)
             .putBoolean("keepAlive", c.keepAlive)
+            .putBoolean("keepWarm", c.keepWarm)
+            .putBoolean("keepScreenOn", c.keepScreenOn)
             .apply()
     }
 }

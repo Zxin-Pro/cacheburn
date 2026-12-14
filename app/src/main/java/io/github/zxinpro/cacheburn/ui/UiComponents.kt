@@ -286,11 +286,11 @@ fun CacheGauge(
                 }
             }
             Text(
-                text = "CACHE HIT",
+                text = "缓 存 命 中 率",
                 color = Mint,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 3.sp,
+                letterSpacing = 1.5.sp,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -445,15 +445,15 @@ fun StatePill(state: EngineState, modifier: Modifier = Modifier) {
     val color: Color
     when (state) {
         EngineState.RUNNING -> {
-            label = "RUNNING"
+            label = "运行中"
             color = Mint
         }
         EngineState.PAUSED -> {
-            label = "PAUSED"
+            label = "已暂停"
             color = Amber
         }
         else -> {
-            label = "IDLE"
+            label = "空闲"
             color = TextLow
         }
     }
