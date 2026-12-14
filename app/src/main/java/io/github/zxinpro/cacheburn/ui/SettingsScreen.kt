@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,8 +38,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zxinpro.cacheburn.ApiProtocol
 import io.github.zxinpro.cacheburn.BurnConfig
+import io.github.zxinpro.cacheburn.BurnEngine
 import io.github.zxinpro.cacheburn.EngineState
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private data class ProviderPreset(
+    val name: String,
+    val protocol: ApiProtocol,
+    val baseUrl: String,
+    val model: String,
+)
+
+private val PRESETS = listOf(
+    ProviderPreset("OpenAI", ApiProtocol.OPENAI, "https://api.openai.com/v1", "gpt-4o-mini"),
+    ProviderPreset("Anthropic", ApiProtocol.ANTHROPIC, "https://api.anthropic.com", "claude-sonnet-4-5"),
+    ProviderPreset("DeepSeek", ApiProtocol.OPENAI, "https://api.deepseek.com/v1", "deepseek-chat"),
+    ProviderPreset("OpenRouter", ApiProtocol.OPENAI, "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
+    ProviderPreset("Gemini", ApiProtocol.OPENAI, "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash"),
+    ProviderPreset("Ollama", ApiProtocol.OPENAI, "http://127.0.0.1:11434/v1", "llama3.2"),
+)
 
 @Composable
 fun SettingsScreen(
@@ -62,16 +81,45 @@ fun SettingsScreen(
     var stopTokens by remember {
         mutableStateOf(if (config.stopAfterTokens <= 0L) "" else config.stopAfterTokens.toString())
     }
-    var stopCost by remember {
-        mutableStateOf(if (config.stopAfterCostUsd <= 0f) "" else config.stopAfterCostUsd.toString())
+    var stopMinutes by remember {
+        mutableStateOf(if (config.stopAfterMinutes <= 0) "" else config.stopAfterMinutes.toString())
     }
-    var priceInput by remember { mutableStateOf(config.priceInput.toString()) }
-    var priceHit by remember { mutableStateOf(config.priceCacheHit.toString()) }
-    var priceOut by remember { mutableStateOf(config.priceOutput.toString()) }
     var injectCache by remember { mutableStateOf(config.injectCacheControl) }
     var rotate by remember { mutableStateOf(config.rotateModels) }
     var keepAlive by remember { mutableStateOf(config.keepAlive) }
     var showKey by remember { mutableStateOf(false) }
+
+    var testing by remember { mutableStateOf(false) }
+    var probe by remember { mutableStateOf<BurnEngine.ProbeResult?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun buildConfig(): BurnConfig = config.copy(
+        protocol = protocol,
+        baseUrl = baseUrl.trim(),
+        apiKey = apiKey.trim(),
+        models = modelsText.split(",", "，")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { listOf("gpt-4o-mini") },
+        prefixChars = prefixChars,
+        maxTokens = maxTokens.toIntOrNull()?.coerceIn(1, 8192) ?: 32,
+        concurrency = concurrency,
+        intervalMs = intervalMs,
+        maxRequests = maxRequests.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+        maxRetries = maxRetries,
+        stopAfterTokens = stopTokens.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+        stopAfterMinutes = stopMinutes.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+        injectCacheControl = injectCache,
+        rotateModels = rotate,
+        keepAlive = keepAlive,
+    )
+
+    fun applyPreset(p: ProviderPreset) {
+        protocol = p.protocol
+        baseUrl = p.baseUrl
+        modelsText = p.model
+        probe = null
+    }
 
     fun switchProtocol(p: ApiProtocol) {
         protocol = p
@@ -83,6 +131,7 @@ fun SettingsScreen(
             baseUrl = "https://api.openai.com/v1"
             if (modelsText.trim() == "claude-sonnet-4-5") modelsText = "gpt-4o-mini"
         }
+        probe = null
     }
 
     Column(
@@ -147,18 +196,44 @@ fun SettingsScreen(
                         onClick = { switchProtocol(ApiProtocol.ANTHROPIC) },
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+
+                Spacer(Modifier.height(14.dp))
+                SectionLabel("快 速 预 设")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PRESETS.take(3).forEach { preset ->
+                        ProtocolChip(
+                            text = preset.name,
+                            selected = protocol == preset.protocol && baseUrl.trim() == preset.baseUrl,
+                            modifier = Modifier.weight(1f),
+                            onClick = { applyPreset(preset) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PRESETS.drop(3).forEach { preset ->
+                        ProtocolChip(
+                            text = preset.name,
+                            selected = protocol == preset.protocol && baseUrl.trim() == preset.baseUrl,
+                            modifier = Modifier.weight(1f),
+                            onClick = { applyPreset(preset) },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
                 Field(
                     label = "Base URL",
                     value = baseUrl,
-                    onValueChange = { baseUrl = it },
+                    onValueChange = { baseUrl = it; probe = null },
                     placeholder = "https://api.openai.com/v1",
                 )
                 Spacer(Modifier.height(10.dp))
                 Field(
                     label = "API Key",
                     value = apiKey,
-                    onValueChange = { apiKey = it },
+                    onValueChange = { apiKey = it; probe = null },
                     placeholder = "sk-...",
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailing = {
@@ -175,9 +250,38 @@ fun SettingsScreen(
                 Field(
                     label = "模型（逗号分隔，可轮换）",
                     value = modelsText,
-                    onValueChange = { modelsText = it },
+                    onValueChange = { modelsText = it; probe = null },
                     placeholder = "gpt-4o-mini, gpt-4o",
                 )
+
+                Spacer(Modifier.height(14.dp))
+                OutlineButton(
+                    text = if (testing) "测 试 中 …" else "测 试 连 接",
+                    onClick = {
+                        if (!testing) {
+                            testing = true
+                            probe = null
+                            scope.launch {
+                                probe = BurnEngine.probe(buildConfig())
+                                testing = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = Mint.copy(alpha = 0.45f),
+                    textColor = Mint,
+                )
+                val result = probe
+                if (result != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = (if (result.ok) "✓ " else "✗ ") + result.message,
+                        color = if (result.ok) Mint else Rose,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
             }
 
             // -------------------------------------------------------- burn params
@@ -243,12 +347,14 @@ fun SettingsScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Field(
-                    label = "费用上限 USD（留空 = 无限，到达自动停火）",
-                    value = stopCost,
-                    onValueChange = { stopCost = filterDecimal(it) },
+                    label = "时长上限（分钟，留空 = 无限，到达自动停火）",
+                    value = stopMinutes,
+                    onValueChange = { stopMinutes = it.filter { ch -> ch.isDigit() } },
                     placeholder = "无限",
-                    keyboardType = KeyboardType.Decimal,
+                    keyboardType = KeyboardType.Number,
                 )
+                Spacer(Modifier.height(10.dp))
+
                 SliderRow(
                     title = "失败自动重试",
                     valueText = "$maxRetries 次",
@@ -284,42 +390,6 @@ fun SettingsScreen(
                 )
             }
 
-            // -------------------------------------------------------- pricing
-            Panel(modifier = Modifier.fillMaxWidth()) {
-                SectionLabel("计 费 单 价（USD / 1M tok · 仅 本 地 估 算）")
-                Spacer(Modifier.height(10.dp))
-                Field(
-                    label = "输入单价（未命中缓存）",
-                    value = priceInput,
-                    onValueChange = { priceInput = filterDecimal(it) },
-                    placeholder = "0.15",
-                    keyboardType = KeyboardType.Decimal,
-                )
-                Spacer(Modifier.height(10.dp))
-                Field(
-                    label = "缓存命中输入单价",
-                    value = priceHit,
-                    onValueChange = { priceHit = filterDecimal(it) },
-                    placeholder = "0.075",
-                    keyboardType = KeyboardType.Decimal,
-                )
-                Spacer(Modifier.height(10.dp))
-                Field(
-                    label = "输出单价",
-                    value = priceOut,
-                    onValueChange = { priceOut = filterDecimal(it) },
-                    placeholder = "0.60",
-                    keyboardType = KeyboardType.Decimal,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "默认是 gpt-4o-mini 的价格，请按你实际使用的模型修改。全部填 0 则不估算。",
-                    color = TextLow,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                )
-            }
-
             // -------------------------------------------------------- hint
             Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
                 SectionLabel("高 缓 存 原 理")
@@ -336,32 +406,7 @@ fun SettingsScreen(
 
             PrimaryButton(
                 text = "保 存 配 置",
-                onClick = {
-                    val parsed = config.copy(
-                        protocol = protocol,
-                        baseUrl = baseUrl.trim(),
-                        apiKey = apiKey.trim(),
-                        models = modelsText.split(",", "，")
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
-                            .ifEmpty { listOf("gpt-4o-mini") },
-                        prefixChars = prefixChars,
-                        maxTokens = maxTokens.toIntOrNull()?.coerceIn(1, 8192) ?: 32,
-                        concurrency = concurrency,
-                        intervalMs = intervalMs,
-                        maxRequests = maxRequests.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-                        maxRetries = maxRetries,
-                        stopAfterTokens = stopTokens.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
-                        stopAfterCostUsd = stopCost.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
-                        priceInput = priceInput.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
-                        priceCacheHit = priceHit.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
-                        priceOutput = priceOut.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
-                        injectCacheControl = injectCache,
-                        rotateModels = rotate,
-                        keepAlive = keepAlive,
-                    )
-                    onSave(parsed)
-                },
+                onClick = { onSave(buildConfig()) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -412,18 +457,4 @@ private fun SliderRow(
             ),
         )
     }
-}
-
-private fun filterDecimal(raw: String): String {
-    val sb = StringBuilder()
-    var dot = false
-    for (ch in raw) {
-        if (ch.isDigit()) {
-            sb.append(ch)
-        } else if (ch == '.' && !dot) {
-            dot = true
-            sb.append(ch)
-        }
-    }
-    return sb.toString()
 }

@@ -9,7 +9,7 @@
 
 **通用**：支持任意 OpenAI 兼容端点（`/v1/chat/completions`）以及 Anthropic Messages 端点（`/v1/messages`），不绑定任何中转站。API Key 只保存在本机。
 
-📦 **下载 APK**：[Releases · v1.0.0](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 10 MB，minSdk 26 / Android 8.0+）
+📦 **下载 APK**：[Releases · v1.2.0](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 10 MB，minSdk 26 / Android 8.0+）
 
 ---
 
@@ -20,10 +20,12 @@
 - 实时大仪表盘显示 **CACHE HIT %** + 近 80 次缓存率曲线 + 吞吐 / 请求数 / 输出 token / 成功率；
 - 可暂停、继续、停止、限制请求数；支持并发、模型轮换、后台前台服务保活；
 - 双协议：OpenAI 兼容（自动前缀缓存，可选注入 `cache_control`）与 Anthropic Messages（原生 `cache_control: ephemeral`）。
-- **费用估算**：填上模型的输入 / 缓存命中 / 输出单价，运行台实时显示「花了多少 · 缓存省下多少 · 省了百分之几」；
+- **快速预设**：OpenAI / Anthropic / DeepSeek / OpenRouter / Gemini / Ollama 六个服务商一键填好 Base URL 与默认模型；
+- **测试连接**：设置页一键发一条 16 token 的最小请求，直接告诉你延迟、模型回复或报错原因；
 - **自动重试**：408 / 429 / 5xx / 网络异常指数退避重试（支持 `Retry-After`）；
-- **自动停火**：请求数、Token 总数、估算费用三种上限，到点自动停，防跑飞；
+- **自动停火**：请求数、Token 总数、时长（分钟）三种上限，到点自动停，防跑飞；
 - **通知栏实时状态**：前台服务通知显示缓存率 / 请求数 / token；
+- **日志一键复制**、首次打开的三步上手引导（未配置时主页显示 Quick Start）；
 - 点「开始空转」时如果还没填 Key，会直接跳到设置页并提示。
 
 ### 为什么缓存率能这么高
@@ -53,8 +55,8 @@
 ## 使用
 
 1. 从 [Releases](../../releases) 下载 APK（README 顶部的 Actions 徽章里也能拿到构建产物）。
-2. 打开 App → 右上角齿轮 → 填 `Base URL`、`API Key`、模型名，按需调整前缀长度（默认 12000 字符 ≈ 7.4k token）和并发（默认 2）。
-3. 点「保存配置」→ 回主页点「开始空转」。
+2. 打开 App → 右上角齿轮 → 点一个**服务商预设**（或手填 `Base URL`），填 `API Key`，按需调整前缀长度（默认 12000 字符 ≈ 7.4k token）和并发（默认 2）。
+3. 点「**测试连接**」确认可用（显示 ✓ 延迟与模型回复），再点「保存配置」→ 回主页点「开始空转」。
 4. 第一条请求会显示 cache miss（建立缓存），之后命中率会迅速爬升并稳定在 90%+。
 
 ### 参数说明
@@ -70,9 +72,8 @@
 | 请求间隔 | 250 ms | 0–2000 ms |
 | 请求上限 | 无限 | 留空 = 一直烧 |
 | Token 上限 | 无限 | 输入 + 输出总 token 达到后自动停火 |
-| 费用上限 | 无限 | 按估算费用（USD）达到后自动停火；需要先填单价 |
+| 时长上限 | 无限 | 运行达到指定分钟后自动停火 |
 | 失败自动重试 | 2 次 | 408 / 429 / 5xx / 网络异常，指数退避（0–5） |
-| 计费单价 | 0.15 / 0.075 / 0.60 | 输入 / 缓存命中 / 输出，USD per 1M tok，仅本地估算用 |
 | cache_control 注入 | 关 | OpenAI 官方请保持关闭；支持 Anthropic 风格缓存的中转站可开启；Anthropic 协议会用到它 |
 | 多模型轮换 | 开 | 多模型各自命中各自的缓存前缀 |
 | 后台保活 | 开 | 前台服务 + 常驻通知，切后台继续空转（Android 13+ 首次会申请通知权限） |
@@ -113,7 +114,7 @@ app/src/main/java/io/github/zxinpro/cacheburn/
     ├── SettingsScreen.kt  # 配置页
     └── CacheBurnRoot.kt   # 根组件与导航
 app/src/test/java/io/github/zxinpro/cacheburn/
-└── BurnCoreTest.kt        # 单元测试：前缀确定性 / 统计与费用估算
+└── BurnCoreTest.kt        # 单元测试：前缀确定性 / 统计计算
 ```
 
 CI 会在打包前跑 `./gradlew testDebugUnitTest assembleDebug`。

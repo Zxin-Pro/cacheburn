@@ -1,5 +1,6 @@
 package io.github.zxinpro.cacheburn.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,10 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -25,6 +29,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,8 +39,6 @@ import androidx.compose.ui.unit.sp
 import io.github.zxinpro.cacheburn.BurnConfig
 import io.github.zxinpro.cacheburn.BurnEngine
 import io.github.zxinpro.cacheburn.EngineState
-import io.github.zxinpro.cacheburn.estimateCostUsd
-import io.github.zxinpro.cacheburn.estimateFullCostUsd
 import java.util.Locale
 
 @Composable
@@ -50,6 +54,7 @@ fun HomeScreen(
     val stats by BurnEngine.stats.collectAsState()
     val samples by BurnEngine.samples.collectAsState()
     val logs by BurnEngine.logs.collectAsState()
+    val clipboard = LocalClipboardManager.current
 
     Column(
         modifier = Modifier
@@ -112,108 +117,55 @@ fun HomeScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        // ------------------------------------------------------------ gauge
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CacheGauge(
-                rate = stats.cacheRate,
-                cachedTokens = stats.cachedTokens,
-                promptTokens = stats.promptTokens,
-            )
-        }
+        val configured = config.apiKey.isNotBlank() && config.baseUrl.startsWith("http")
+        val showOnboarding = !configured && state == EngineState.IDLE && stats.requests == 0L
 
-        Spacer(Modifier.height(10.dp))
-
-        // ------------------------------------------------------------ stats grid
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(
-                    label = "REQUESTS",
-                    value = fmtCount(stats.requests),
-                    unit = "次",
-                    accent = Mint,
-                    modifier = Modifier.weight(1f),
-                )
-                StatCard(
-                    label = "SUCCESS",
-                    value = if (stats.requests == 0L) "—" else String.format(Locale.US, "%.1f%%", stats.successRate * 100f),
-                    accent = Cyan,
-                    modifier = Modifier.weight(1f),
+        if (showOnboarding) {
+            // -------------------------------------------------------- quick start
+            Spacer(Modifier.height(12.dp))
+            Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 18.dp) {
+                SectionLabel("QUICK START")
+                Spacer(Modifier.height(10.dp))
+                Text("三步开始空转", color = TextHi, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                StepRow("1", "选服务商预设，或手填 Base URL")
+                StepRow("2", "填 API Key 和模型名")
+                StepRow("3", "点「测试连接」确认可用，再开始空转")
+                Spacer(Modifier.height(14.dp))
+                PrimaryButton(
+                    text = "去 配 置",
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(
-                    label = "INPUT TOKENS",
-                    value = fmtCount(stats.promptTokens),
-                    unit = "tok",
-                    accent = Amber,
-                    modifier = Modifier.weight(1f),
-                )
-                StatCard(
-                    label = "OUTPUT TOKENS",
-                    value = fmtCount(stats.completionTokens),
-                    unit = "tok",
-                    accent = Violet,
-                    modifier = Modifier.weight(1f),
+        } else {
+            // -------------------------------------------------------- gauge
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CacheGauge(
+                    rate = stats.cacheRate,
+                    cachedTokens = stats.cachedTokens,
+                    promptTokens = stats.promptTokens,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(
-                    label = "THROUGHPUT",
-                    value = String.format(Locale.US, "%.1f", stats.tokensPerSec),
-                    unit = "tok/s",
-                    accent = Mint,
-                    modifier = Modifier.weight(1f),
-                )
-                StatCard(
-                    label = "REQUEST RATE",
-                    value = String.format(Locale.US, "%.2f", stats.requestsPerSec),
-                    unit = "req/s",
-                    accent = Cyan,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-        // ------------------------------------------------------------ cost
-        val costUsd = estimateCostUsd(stats.promptTokens, stats.cachedTokens, stats.completionTokens, config)
-        val fullCostUsd = estimateFullCostUsd(stats.promptTokens, stats.completionTokens, config)
-        val savedUsd = (fullCostUsd - costUsd).coerceAtLeast(0.0)
-        val savedPct = if (fullCostUsd > 0.0) savedUsd / fullCostUsd * 100.0 else 0.0
-        val hasPrice = config.priceInput > 0f || config.priceCacheHit > 0f || config.priceOutput > 0f
-
-        Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("ESTIMATED COST", modifier = Modifier.weight(1f))
-                Text(
-                    text = if (hasPrice) String.format(Locale.US, "\$%.4f", costUsd) else "未配置单价",
-                    color = Amber,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CostCell(
-                    label = "缓存省下",
-                    value = if (hasPrice) String.format(Locale.US, "\$%.4f", savedUsd) else "—",
-                    color = Mint,
-                    modifier = Modifier.weight(1f),
-                )
-                CostCell(
-                    label = "全价本应",
-                    value = if (hasPrice) String.format(Locale.US, "\$%.4f", fullCostUsd) else "—",
-                    color = TextMid,
-                    modifier = Modifier.weight(1f),
-                )
-                CostCell(
-                    label = "节省比例",
-                    value = if (hasPrice) String.format(Locale.US, "%.1f%%", savedPct) else "—",
-                    color = Cyan,
-                    modifier = Modifier.weight(1f),
-                )
+            // -------------------------------------------------------- metric strip
+            Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StripCell("请求", fmtCount(stats.requests), Mint, Modifier.weight(1f))
+                    StripDivider()
+                    StripCell("吞吐 tok/s", fmtCount(stats.tokensPerSec.toLong()), Amber, Modifier.weight(1.1f))
+                    StripDivider()
+                    StripCell("用时", fmtElapsed(stats.elapsedMs), Cyan, Modifier.weight(1f))
+                    StripDivider()
+                    StripCell(
+                        label = "成功率",
+                        value = if (stats.requests == 0L) "—" else String.format(Locale.US, "%.0f%%", stats.successRate * 100f),
+                        color = Violet,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -300,7 +252,25 @@ fun HomeScreen(
 
         // ------------------------------------------------------------ logs
         Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-            SectionLabel("LIVE LOG")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("LIVE LOG", modifier = Modifier.weight(1f))
+                if (logs.isNotEmpty()) {
+                    Text(
+                        text = "复制",
+                        color = Mint,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable {
+                                clipboard.setText(
+                                    AnnotatedString(
+                                        logs.joinToString("\n") { "${it.time} ${it.text}" }
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             if (logs.isEmpty()) {
                 Text(
@@ -341,22 +311,64 @@ fun HomeScreen(
 }
 
 @Composable
-private fun CostCell(
+private fun StripCell(
     label: String,
     value: String,
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier) {
-        Text(label, color = TextLow, fontSize = 10.sp)
-        Spacer(Modifier.height(2.dp))
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
             color = color,
-            fontSize = 14.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
         )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = TextLow,
+            fontSize = 9.sp,
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun StripDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(26.dp)
+            .background(LineCol.copy(alpha = 0.6f))
+    )
+}
+
+@Composable
+private fun StepRow(number: String, text: String) {
+    Row(
+        modifier = Modifier.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Mint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = number,
+                color = Mint,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text = text, color = TextMid, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -183,7 +184,7 @@ object BurnEngine {
         }
     }
 
-    /** 达到 Token / 费用上限时自动停火。 */
+    /** 达到 Token / 时长上限时自动停火。 */
     private fun checkLimits(c: BurnConfig) {
         if (_state.value == EngineState.IDLE) return
         val tokens = promptTokens.get() + completionTokens.get()
@@ -192,13 +193,10 @@ object BurnEngine {
             stop()
             return
         }
-        if (c.stopAfterCostUsd > 0f) {
-            val cost = estimateCostUsd(promptTokens.get(), cachedTokens.get(), completionTokens.get(), c)
-            if (cost >= c.stopAfterCostUsd.toDouble()) {
-                log(
-                    LogLevel.INFO,
-                    "达到费用上限 ${String.format(Locale.US, "%.4f", cost)} USD，自动停火"
-                )
+        if (c.stopAfterMinutes > 0) {
+            val elapsed = SystemClock.elapsedRealtime() - startAt.get()
+            if (elapsed >= c.stopAfterMinutes * 60_000L) {
+                log(LogLevel.INFO, "达到时长上限 ${c.stopAfterMinutes} 分钟，自动停火")
                 stop()
             }
         }
@@ -245,6 +243,91 @@ object BurnEngine {
         _samples.value = emptyList()
         _logs.value = emptyList()
         _stats.value = BurnStats()
+    }
+
+    // ------------------------------------------------------------------ probe
+
+    data class ProbeResult(val ok: Boolean, val latencyMs: Long, val message: String)
+
+    /**
+     * 发一条最小请求，验证 Base URL / Key / 模型是否可用。
+     * 不走重试、不计入统计。
+     */
+    suspend fun probe(config: BurnConfig): ProbeResult = withContext(Dispatchers.IO) {
+        val c = config.copy(
+            baseUrl = config.baseUrl.trim(),
+            apiKey = config.apiKey.trim(),
+            models = config.models.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { BurnConfig().models },
+        )
+        if (c.apiKey.isEmpty()) return@withContext ProbeResult(false, 0L, "缺少 API Key")
+        if (!c.baseUrl.startsWith("http://") && !c.baseUrl.startsWith("https://")) {
+            return@withContext ProbeResult(false, 0L, "Base URL 必须以 http(s):// 开头")
+        }
+        val model = c.models.first()
+        val probeConfig = c.copy(injectCacheControl = false, maxTokens = 16)
+        val payload = when (c.protocol) {
+            ApiProtocol.OPENAI -> buildOpenAiPayload(
+                probeConfig,
+                model,
+                "You are a connectivity probe. Reply with the single word OK.",
+                "ping"
+            )
+            ApiProtocol.ANTHROPIC -> buildAnthropicPayload(
+                probeConfig,
+                model,
+                "You are a connectivity probe. Reply with the single word OK.",
+                "ping"
+            )
+        }
+
+        val builder = Request.Builder()
+            .url(resolveUrl(c))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "CacheBurn/1.0 (Android)")
+        when (c.protocol) {
+            ApiProtocol.OPENAI -> builder.header("Authorization", "Bearer ${c.apiKey}")
+            ApiProtocol.ANTHROPIC -> {
+                builder.header("x-api-key", c.apiKey)
+                builder.header("anthropic-version", "2023-06-01")
+            }
+        }
+        val call = http.newCall(builder.post(payload.toRequestBody(JSON_MEDIA)).build())
+        call.timeout().timeout(20, TimeUnit.SECONDS)
+        val t0 = SystemClock.elapsedRealtime()
+        try {
+            call.execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val ms = SystemClock.elapsedRealtime() - t0
+                if (resp.isSuccessful) {
+                    val reply = extractReply(raw, c.protocol)
+                    val tail = if (reply.isNotEmpty()) " · 回复: ${reply.take(24)}" else ""
+                    ProbeResult(true, ms, "连接成功 · $model · ${ms}ms$tail")
+                } else {
+                    ProbeResult(false, ms, "HTTP ${resp.code} · ${composeError(raw)}")
+                }
+            }
+        } catch (e: Exception) {
+            ProbeResult(false, 0L, "${e.javaClass.simpleName}: ${e.message ?: ""}")
+        }
+    }
+
+    private fun extractReply(raw: String, protocol: ApiProtocol): String {
+        return try {
+            val root = JSONObject(raw)
+            when (protocol) {
+                ApiProtocol.OPENAI -> {
+                    val choices = root.optJSONArray("choices")
+                    val msg = choices?.optJSONObject(0)?.optJSONObject("message")
+                    msg?.optString("content", "") ?: ""
+                }
+                ApiProtocol.ANTHROPIC -> {
+                    val content = root.optJSONArray("content")
+                    content?.optJSONObject(0)?.optString("text", "") ?: ""
+                }
+            }.replace("\n", " ").trim()
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     // ------------------------------------------------------------------ workers

@@ -53,14 +53,4 @@ class BurnStatsTest {
         assertEquals(2f, s.requestsPerSec, 0.0001f)
         assertEquals(510f, s.tokensPerSec, 0.0001f)
     }
-
-    @Test
-    fun costEstimate() {
-        val c = BurnConfig(priceInput = 0.15f, priceCacheHit = 0.075f, priceOutput = 0.60f)
-        // 1M prompt with 900k cached + 1M completion -> 0.1M*0.15 + 0.9M*0.075 + 1M*0.6 = 0.6825 USD
-        val cost = estimateCostUsd(1_000_000, 900_000, 1_000_000, c)
-        assertEquals(0.6825, cost, 0.0001)
-        val full = estimateFullCostUsd(1_000_000, 1_000_000, c)
-        assertEquals(0.75, full, 0.0001)
-    }
 }
