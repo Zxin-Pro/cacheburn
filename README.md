@@ -1,0 +1,114 @@
+# CacheBurn · 缓存焚烧炉
+
+[![Android Build](https://github.com/Zxin-Pro/cacheburn/actions/workflows/android.yml/badge.svg)](https://github.com/Zxin-Pro/cacheburn/actions/workflows/android.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3CF2C8.svg)](LICENSE)
+
+> 一个 Android 上的「空转 Token 焚烧炉」：**把 prompt cache 命中率拉满**，让固定前缀反复命中缓存，只消耗最便宜的缓存 token。
+>
+> An Android idle token furnace that keeps the **prompt-cache hit rate** at maximum by sending an identical long prefix with a tiny changing tail on every request.
+
+**通用**：支持任意 OpenAI 兼容端点（`/v1/chat/completions`）以及 Anthropic Messages 端点（`/v1/messages`），不绑定任何中转站。API Key 只保存在本机。
+
+---
+
+## 它做什么
+
+- 一直循环发聊天请求，**固定一段超长前缀**（2k – 32k 字符，逐字节固定、无随机源），只有最后一句 user 消息带「轮次 + nonce」在变；
+- 上游的 prefix cache 只需为第一条请求付一次 `cache_creation`，之后几乎全部 `cache_read` 命中；
+- 实时大仪表盘显示 **CACHE HIT %** + 近 80 次缓存率曲线 + 吞吐 / 请求数 / 输出 token / 成功率；
+- 可暂停、继续、停止、限制请求数；支持并发、模型轮换、后台前台服务保活；
+- 双协议：OpenAI 兼容（自动前缀缓存，可选注入 `cache_control`）与 Anthropic Messages（原生 `cache_control: ephemeral`）。
+
+### 为什么缓存率能这么高
+
+| 设计 | 作用 |
+| --- | --- |
+| 固定前缀由 `PrefixFactory` 确定性生成 | App 重启后前缀仍然一致，上游缓存不失效 |
+| 变化的只有末尾几十字符 | 命中部分占 prompt 的 99%+ |
+| 启动先发 1 条「预热」请求 | 先写入缓存（cache creation），并发 worker 才开跑 |
+| 支持 `cache_control: {"type":"ephemeral"}` | Anthropic / 兼容中转站显式标记可缓存块 |
+| 解析多种 usage 字段 | `prompt_tokens_details.cached_tokens`、`prompt_cache_hit_tokens`、`cache_read_input_tokens` 等都能统计 |
+
+> 缓存命中率取决于上游是否开启 prompt caching，以及缓存 TTL（通常 5 分钟）。只要并发和间隔合理，命中率通常可以在 90% 以上。
+
+---
+
+## 界面
+
+- **运行台**：薄荷绿大圆环缓存率仪表、六格数据卡（requests / success / input tokens / output tokens / throughput / request rate）、最近 80 次缓存率 sparkline、控制按钮、实时日志。
+- **配置页**：协议切换（OpenAI 兼容 / Anthropic）、Base URL、API Key（可显隐）、模型列表（逗号分隔轮换）、前缀长度 / max_tokens / 并发 / 间隔 / 请求上限滑块与输入框、三个开关（cache_control、模型轮换、后台保活）。
+- 深色科技风配色：墨黑底 `#05090D` + 薄荷 `#3CF2C8` + 琥珀 `#FFB454`。
+
+---
+
+## 使用
+
+1. 从 [Releases](../../releases) 下载 APK（README 顶部的 Actions 徽章里也能拿到构建产物）。
+2. 打开 App → 右上角齿轮 → 填 `Base URL`、`API Key`、模型名，按需调整前缀长度（默认 12000 字符 ≈ 7.4k token）和并发（默认 2）。
+3. 点「保存配置」→ 回主页点「开始空转」。
+4. 第一条请求会显示 cache miss（建立缓存），之后命中率会迅速爬升并稳定在 90%+。
+
+### 参数说明
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| 协议 | OpenAI 兼容 | 也可选 Anthropic Messages |
+| Base URL | `https://api.openai.com/v1` | 会自动补全 `/chat/completions` 或 `/v1/messages` |
+| 模型 | `gpt-4o-mini` | 逗号分隔可填多个；打开「多模型轮换」后按请求轮流 |
+| 固定前缀长度 | 12000 字符 | 越大缓存命中部分越多（同时上下文也更长），范围 2000–32000 |
+| max_tokens | 32 | 每次只让模型回一个 `OK`，把输出成本压到最低 |
+| 并发请求 | 2 | 并发过高可能让缓存未写入就并发 miss，建议 1–4 |
+| 请求间隔 | 250 ms | 0–2000 ms |
+| 请求上限 | 无限 | 留空 = 一直烧 |
+| cache_control 注入 | 关 | OpenAI 官方请保持关闭；支持 Anthropic 风格缓存的中转站可开启；Anthropic 协议会用到它 |
+| 多模型轮换 | 开 | 多模型各自命中各自的缓存前缀 |
+| 后台保活 | 开 | 前台服务 + 常驻通知，切后台继续空转（Android 13+ 首次会申请通知权限） |
+
+> 小贴士：**先开关并发 → 看预热完成后的第一条日志**。如果你看到 `预热完成 · in 7420 tok · cache 0 tok · write 7420 tok`，紧接着的请求 `cache 7360 tok`，就说明前缀缓存生效了。
+
+---
+
+## 构建
+
+### GitHub Actions（推荐）
+
+推送到 `main` 或打 `v*` 标签即自动构建：
+
+- `main` / PR：产物上传为 Actions Artifact（`cacheburn-debug-apk`）；
+- 打 tag（如 `v1.0.0`）：自动创建 GitHub Release 并附上 APK。
+
+本地构建需要 JDK 17 与 Android SDK 35：
+
+```bash
+./gradlew assembleDebug
+# 产物：app/build/outputs/apk/debug/app-debug.apk
+```
+
+### 项目结构
+
+```
+app/src/main/java/io/github/zxinpro/cacheburn/
+├── MainActivity.kt        # 入口，edge-to-edge 深色状态栏
+├── BurnConfig.kt          # 配置数据类 + SharedPreferences 持久化
+├── PrefixFactory.kt       # 确定性固定前缀生成（缓存核心）
+├── BurnEngine.kt          # 空转引擎：预热、并发 worker、usage 解析、统计
+├── BurnService.kt         # 前台服务保活
+└── ui/
+    ├── Theme.kt           # 配色
+    ├── UiComponents.kt    # 仪表环 / Sparkline / 按钮 / 卡片 / 输入框
+    ├── HomeScreen.kt      # 运行台
+    ├── SettingsScreen.kt  # 配置页
+    └── CacheBurnRoot.kt   # 根组件与导航
+```
+
+---
+
+## 合规声明
+
+- 本工具仅用于**你自己的 API Key** 以及**允许此类调用**的环境中做缓存 / 压测 / Token 消耗实验；
+- 请遵守你所使用服务商的条款与计费规则，产生的任何费用由使用者自行承担；
+- 不要把 API Key 提交到仓库或分享给他人（本 App 不会把 Key 发往除你填写的 Base URL 之外的任何地方）。
+
+## License
+
+[MIT](LICENSE)
