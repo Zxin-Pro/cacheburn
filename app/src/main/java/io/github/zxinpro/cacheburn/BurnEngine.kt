@@ -178,6 +178,28 @@ object BurnEngine {
             while (isActive) {
                 delay(400)
                 publish()
+                checkLimits(c)
+            }
+        }
+    }
+
+    /** 达到 Token / 费用上限时自动停火。 */
+    private fun checkLimits(c: BurnConfig) {
+        if (_state.value == EngineState.IDLE) return
+        val tokens = promptTokens.get() + completionTokens.get()
+        if (c.stopAfterTokens > 0L && tokens >= c.stopAfterTokens) {
+            log(LogLevel.INFO, "达到 Token 上限 ${c.stopAfterTokens}，自动停火")
+            stop()
+            return
+        }
+        if (c.stopAfterCostUsd > 0f) {
+            val cost = estimateCostUsd(promptTokens.get(), cachedTokens.get(), completionTokens.get(), c)
+            if (cost >= c.stopAfterCostUsd.toDouble()) {
+                log(
+                    LogLevel.INFO,
+                    "达到费用上限 ${String.format(Locale.US, "%.4f", cost)} USD，自动停火"
+                )
+                stop()
             }
         }
     }
@@ -254,67 +276,106 @@ object BurnEngine {
         }
     }
 
-    private fun sendOne(c: BurnConfig, prefix: String, n: Int, warmup: Boolean) {
-        val model = pickModel(c, n)
-        lastModel = model
-        val suffix = "Cycle #$n · nonce ${nonce(6)} · Reply with the single word: OK"
-        val payload = when (c.protocol) {
-            ApiProtocol.OPENAI -> buildOpenAiPayload(c, model, prefix, suffix)
-            ApiProtocol.ANTHROPIC -> buildAnthropicPayload(c, model, prefix, suffix)
-        }
-
-        val builder = Request.Builder()
-            .url(resolveUrl(c))
-            .header("Content-Type", "application/json")
-            .header("User-Agent", "CacheBurn/1.0 (Android)")
-        when (c.protocol) {
-            ApiProtocol.OPENAI -> builder.header("Authorization", "Bearer ${c.apiKey}")
-            ApiProtocol.ANTHROPIC -> {
-                builder.header("x-api-key", c.apiKey)
-                builder.header("anthropic-version", "2023-06-01")
+    private suspend fun sendOne(c: BurnConfig, prefix: String, n: Int, warmup: Boolean) {
+        var attempt = 0
+        while (true) {
+            val model = pickModel(c, n)
+            lastModel = model
+            val suffix = "Cycle #$n · nonce ${nonce(6)} · Reply with the single word: OK"
+            val payload = when (c.protocol) {
+                ApiProtocol.OPENAI -> buildOpenAiPayload(c, model, prefix, suffix)
+                ApiProtocol.ANTHROPIC -> buildAnthropicPayload(c, model, prefix, suffix)
             }
-        }
 
-        val call = http.newCall(builder.post(payload.toRequestBody(JSON_MEDIA)).build())
-        activeCalls[call] = true
-        try {
-            call.execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    errCount.incrementAndGet()
-                    logThrottled(LogLevel.ERR, "HTTP ${resp.code} · ${composeError(raw)}")
-                    return
-                }
-                val u = parseUsage(raw, c.protocol)
-                okCount.incrementAndGet()
-                promptTokens.addAndGet(u.prompt)
-                cachedTokens.addAndGet(u.cached)
-                cacheWriteTokens.addAndGet(u.cacheWrite)
-                completionTokens.addAndGet(u.completion)
-
-                val rate = if (u.prompt > 0L) {
-                    (u.cached.toFloat() / u.prompt.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-                pushSample(rate)
-
-                if (warmup) {
-                    log(
-                        LogLevel.OK,
-                        "预热完成 · $model · in ${u.prompt} tok · cache ${u.cached} tok · write ${u.cacheWrite} tok"
-                    )
-                } else if (n <= 3 || n % 25 == 0) {
-                    log(
-                        LogLevel.OK,
-                        "#$n · cache ${(rate * 100).toInt()}% · in ${u.prompt} · out ${u.completion}"
-                    )
+            val builder = Request.Builder()
+                .url(resolveUrl(c))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "CacheBurn/1.0 (Android)")
+            when (c.protocol) {
+                ApiProtocol.OPENAI -> builder.header("Authorization", "Bearer ${c.apiKey}")
+                ApiProtocol.ANTHROPIC -> {
+                    builder.header("x-api-key", c.apiKey)
+                    builder.header("anthropic-version", "2023-06-01")
                 }
             }
-        } catch (e: IOException) {
-            if (call.isCanceled()) return
-            throw e
-        } finally {
-            activeCalls.remove(call)
+
+            val call = http.newCall(builder.post(payload.toRequestBody(JSON_MEDIA)).build())
+            activeCalls[call] = true
+            var retry = false
+            var retryWaitMs = -1L
+            var retryReason = ""
+            try {
+                call.execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        handleSuccess(c, raw, n, warmup, model)
+                    } else {
+                        val code = resp.code
+                        val transient = code == 408 || code == 429 || code in 500..599
+                        if (transient && attempt < c.maxRetries) {
+                            retry = true
+                            retryReason = "HTTP $code"
+                            retryWaitMs = parseRetryAfterMs(resp.header("Retry-After"))
+                        } else {
+                            errCount.incrementAndGet()
+                            logThrottled(LogLevel.ERR, "HTTP $code · ${composeError(raw)}")
+                        }
+                    }
+                }
+            } catch (e: IOException) {
+                if (call.isCanceled()) return
+                if (attempt < c.maxRetries) {
+                    retry = true
+                    retryReason = e.javaClass.simpleName
+                } else {
+                    throw e
+                }
+            } finally {
+                activeCalls.remove(call)
+            }
+
+            if (!retry) return
+            attempt++
+            val wait = if (retryWaitMs >= 0L) {
+                retryWaitMs.coerceAtMost(30_000L)
+            } else {
+                (700L shl (attempt - 1)).coerceAtMost(10_000L)
+            }
+            logThrottled(LogLevel.WARN, "$retryReason · ${wait}ms 后重试 ($attempt/${c.maxRetries})")
+            delay(wait)
         }
+    }
+
+    private fun handleSuccess(c: BurnConfig, raw: String, n: Int, warmup: Boolean, model: String) {
+        val u = parseUsage(raw, c.protocol)
+        okCount.incrementAndGet()
+        promptTokens.addAndGet(u.prompt)
+        cachedTokens.addAndGet(u.cached)
+        cacheWriteTokens.addAndGet(u.cacheWrite)
+        completionTokens.addAndGet(u.completion)
+
+        val rate = if (u.prompt > 0L) {
+            (u.cached.toFloat() / u.prompt.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        pushSample(rate)
+
+        if (warmup) {
+            log(
+                LogLevel.OK,
+                "预热完成 · $model · in ${u.prompt} tok · cache ${u.cached} tok · write ${u.cacheWrite} tok"
+            )
+        } else if (n <= 3 || n % 25 == 0) {
+            log(
+                LogLevel.OK,
+                "#$n · cache ${(rate * 100).toInt()}% · in ${u.prompt} · out ${u.completion}"
+            )
+        }
+    }
+
+    private fun parseRetryAfterMs(header: String?): Long {
+        if (header.isNullOrBlank()) return -1L
+        val secs = header.trim().toLongOrNull() ?: return -1L
+        return (secs * 1000L).coerceAtLeast(0L)
     }
 
     // ------------------------------------------------------------------ payloads

@@ -20,6 +20,11 @@
 - 实时大仪表盘显示 **CACHE HIT %** + 近 80 次缓存率曲线 + 吞吐 / 请求数 / 输出 token / 成功率；
 - 可暂停、继续、停止、限制请求数；支持并发、模型轮换、后台前台服务保活；
 - 双协议：OpenAI 兼容（自动前缀缓存，可选注入 `cache_control`）与 Anthropic Messages（原生 `cache_control: ephemeral`）。
+- **费用估算**：填上模型的输入 / 缓存命中 / 输出单价，运行台实时显示「花了多少 · 缓存省下多少 · 省了百分之几」；
+- **自动重试**：408 / 429 / 5xx / 网络异常指数退避重试（支持 `Retry-After`）；
+- **自动停火**：请求数、Token 总数、估算费用三种上限，到点自动停，防跑飞；
+- **通知栏实时状态**：前台服务通知显示缓存率 / 请求数 / token；
+- 点「开始空转」时如果还没填 Key，会直接跳到设置页并提示。
 
 ### 为什么缓存率能这么高
 
@@ -64,6 +69,10 @@
 | 并发请求 | 2 | 并发过高可能让缓存未写入就并发 miss，建议 1–4 |
 | 请求间隔 | 250 ms | 0–2000 ms |
 | 请求上限 | 无限 | 留空 = 一直烧 |
+| Token 上限 | 无限 | 输入 + 输出总 token 达到后自动停火 |
+| 费用上限 | 无限 | 按估算费用（USD）达到后自动停火；需要先填单价 |
+| 失败自动重试 | 2 次 | 408 / 429 / 5xx / 网络异常，指数退避（0–5） |
+| 计费单价 | 0.15 / 0.075 / 0.60 | 输入 / 缓存命中 / 输出，USD per 1M tok，仅本地估算用 |
 | cache_control 注入 | 关 | OpenAI 官方请保持关闭；支持 Anthropic 风格缓存的中转站可开启；Anthropic 协议会用到它 |
 | 多模型轮换 | 开 | 多模型各自命中各自的缓存前缀 |
 | 后台保活 | 开 | 前台服务 + 常驻通知，切后台继续空转（Android 13+ 首次会申请通知权限） |
@@ -103,7 +112,11 @@ app/src/main/java/io/github/zxinpro/cacheburn/
     ├── HomeScreen.kt      # 运行台
     ├── SettingsScreen.kt  # 配置页
     └── CacheBurnRoot.kt   # 根组件与导航
+app/src/test/java/io/github/zxinpro/cacheburn/
+└── BurnCoreTest.kt        # 单元测试：前缀确定性 / 统计与费用估算
 ```
+
+CI 会在打包前跑 `./gradlew testDebugUnitTest assembleDebug`。
 
 ---
 

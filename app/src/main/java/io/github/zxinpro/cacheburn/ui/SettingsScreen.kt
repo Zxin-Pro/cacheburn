@@ -58,6 +58,16 @@ fun SettingsScreen(
     var maxRequests by remember {
         mutableStateOf(if (config.maxRequests <= 0) "" else config.maxRequests.toString())
     }
+    var maxRetries by remember { mutableIntStateOf(config.maxRetries.coerceIn(0, 5)) }
+    var stopTokens by remember {
+        mutableStateOf(if (config.stopAfterTokens <= 0L) "" else config.stopAfterTokens.toString())
+    }
+    var stopCost by remember {
+        mutableStateOf(if (config.stopAfterCostUsd <= 0f) "" else config.stopAfterCostUsd.toString())
+    }
+    var priceInput by remember { mutableStateOf(config.priceInput.toString()) }
+    var priceHit by remember { mutableStateOf(config.priceCacheHit.toString()) }
+    var priceOut by remember { mutableStateOf(config.priceOutput.toString()) }
     var injectCache by remember { mutableStateOf(config.injectCacheControl) }
     var rotate by remember { mutableStateOf(config.rotateModels) }
     var keepAlive by remember { mutableStateOf(config.keepAlive) }
@@ -221,6 +231,32 @@ fun SettingsScreen(
                     placeholder = "无限",
                     keyboardType = KeyboardType.Number,
                 )
+                Spacer(Modifier.height(10.dp))
+
+                Field(
+                    label = "Token 上限（留空 = 无限，到达自动停火）",
+                    value = stopTokens,
+                    onValueChange = { stopTokens = it.filter { ch -> ch.isDigit() } },
+                    placeholder = "无限",
+                    keyboardType = KeyboardType.Number,
+                )
+                Spacer(Modifier.height(10.dp))
+
+                Field(
+                    label = "费用上限 USD（留空 = 无限，到达自动停火）",
+                    value = stopCost,
+                    onValueChange = { stopCost = filterDecimal(it) },
+                    placeholder = "无限",
+                    keyboardType = KeyboardType.Decimal,
+                )
+                SliderRow(
+                    title = "失败自动重试",
+                    valueText = "$maxRetries 次",
+                    value = maxRetries.toFloat(),
+                    range = 0f..5f,
+                    steps = 4,
+                    onChange = { v -> maxRetries = v.roundToInt().coerceIn(0, 5) },
+                )
             }
 
             // -------------------------------------------------------- cache & run
@@ -245,6 +281,42 @@ fun SettingsScreen(
                     subtitle = "切到后台或息屏后继续空转，状态栏显示常驻通知。",
                     checked = keepAlive,
                     onCheckedChange = { keepAlive = it },
+                )
+            }
+
+            // -------------------------------------------------------- pricing
+            Panel(modifier = Modifier.fillMaxWidth()) {
+                SectionLabel("计 费 单 价（USD / 1M tok · 仅 本 地 估 算）")
+                Spacer(Modifier.height(10.dp))
+                Field(
+                    label = "输入单价（未命中缓存）",
+                    value = priceInput,
+                    onValueChange = { priceInput = filterDecimal(it) },
+                    placeholder = "0.15",
+                    keyboardType = KeyboardType.Decimal,
+                )
+                Spacer(Modifier.height(10.dp))
+                Field(
+                    label = "缓存命中输入单价",
+                    value = priceHit,
+                    onValueChange = { priceHit = filterDecimal(it) },
+                    placeholder = "0.075",
+                    keyboardType = KeyboardType.Decimal,
+                )
+                Spacer(Modifier.height(10.dp))
+                Field(
+                    label = "输出单价",
+                    value = priceOut,
+                    onValueChange = { priceOut = filterDecimal(it) },
+                    placeholder = "0.60",
+                    keyboardType = KeyboardType.Decimal,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "默认是 gpt-4o-mini 的价格，请按你实际使用的模型修改。全部填 0 则不估算。",
+                    color = TextLow,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
                 )
             }
 
@@ -278,6 +350,12 @@ fun SettingsScreen(
                         concurrency = concurrency,
                         intervalMs = intervalMs,
                         maxRequests = maxRequests.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                        maxRetries = maxRetries,
+                        stopAfterTokens = stopTokens.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+                        stopAfterCostUsd = stopCost.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
+                        priceInput = priceInput.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
+                        priceCacheHit = priceHit.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
+                        priceOutput = priceOut.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
                         injectCacheControl = injectCache,
                         rotateModels = rotate,
                         keepAlive = keepAlive,
@@ -334,4 +412,18 @@ private fun SliderRow(
             ),
         )
     }
+}
+
+private fun filterDecimal(raw: String): String {
+    val sb = StringBuilder()
+    var dot = false
+    for (ch in raw) {
+        if (ch.isDigit()) {
+            sb.append(ch)
+        } else if (ch == '.' && !dot) {
+            dot = true
+            sb.append(ch)
+        }
+    }
+    return sb.toString()
 }

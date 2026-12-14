@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,7 +73,14 @@ fun CacheBurnRoot() {
                 config = config,
                 state = state,
                 onOpenSettings = { screen = Screen.SETTINGS },
-                onStart = { BurnEngine.start(config) },
+                onStart = {
+                    if (config.apiKey.isBlank() || !config.baseUrl.startsWith("http")) {
+                        Toast.makeText(context, "先在设置里填好 Base URL 和 API Key", Toast.LENGTH_SHORT).show()
+                        screen = Screen.SETTINGS
+                    } else {
+                        BurnEngine.start(config)
+                    }
+                },
                 onPause = { BurnEngine.pause() },
                 onResume = { BurnEngine.resume() },
                 onStop = { BurnEngine.stop() },

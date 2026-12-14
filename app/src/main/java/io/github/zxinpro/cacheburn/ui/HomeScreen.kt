@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.sp
 import io.github.zxinpro.cacheburn.BurnConfig
 import io.github.zxinpro.cacheburn.BurnEngine
 import io.github.zxinpro.cacheburn.EngineState
+import io.github.zxinpro.cacheburn.estimateCostUsd
+import io.github.zxinpro.cacheburn.estimateFullCostUsd
 import java.util.Locale
 
 @Composable
@@ -174,6 +176,49 @@ fun HomeScreen(
 
         Spacer(Modifier.height(12.dp))
 
+        // ------------------------------------------------------------ cost
+        val costUsd = estimateCostUsd(stats.promptTokens, stats.cachedTokens, stats.completionTokens, config)
+        val fullCostUsd = estimateFullCostUsd(stats.promptTokens, stats.completionTokens, config)
+        val savedUsd = (fullCostUsd - costUsd).coerceAtLeast(0.0)
+        val savedPct = if (fullCostUsd > 0.0) savedUsd / fullCostUsd * 100.0 else 0.0
+        val hasPrice = config.priceInput > 0f || config.priceCacheHit > 0f || config.priceOutput > 0f
+
+        Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("ESTIMATED COST", modifier = Modifier.weight(1f))
+                Text(
+                    text = if (hasPrice) String.format(Locale.US, "\$%.4f", costUsd) else "未配置单价",
+                    color = Amber,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CostCell(
+                    label = "缓存省下",
+                    value = if (hasPrice) String.format(Locale.US, "\$%.4f", savedUsd) else "—",
+                    color = Mint,
+                    modifier = Modifier.weight(1f),
+                )
+                CostCell(
+                    label = "全价本应",
+                    value = if (hasPrice) String.format(Locale.US, "\$%.4f", fullCostUsd) else "—",
+                    color = TextMid,
+                    modifier = Modifier.weight(1f),
+                )
+                CostCell(
+                    label = "节省比例",
+                    value = if (hasPrice) String.format(Locale.US, "%.1f%%", savedPct) else "—",
+                    color = Cyan,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
         // ------------------------------------------------------------ sparkline
         Panel(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,5 +337,26 @@ fun HomeScreen(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(22.dp))
+    }
+}
+
+@Composable
+private fun CostCell(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Text(label, color = TextLow, fontSize = 10.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            color = color,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+        )
     }
 }
