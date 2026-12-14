@@ -9,13 +9,14 @@
 
 **通用**：支持任意 OpenAI 兼容端点（`/v1/chat/completions`）以及 Anthropic Messages 端点（`/v1/messages`），不绑定任何中转站。API Key 只保存在本机。
 
-📦 **下载 APK**：[Releases · v2.0.2](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
+📦 **下载 APK**：[Releases · v2.0.3](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
 
 ---
 
 ## 它做什么
 
-- 一直循环发聊天请求，**固定一段超长前缀**（2k – 32k 字符，逐字节固定、无随机源），只有最后一句 user 消息带「轮次 + nonce」在变；
+- 一直循环发聊天请求，**固定一段超长前缀**（默认 16000 字符 ≈ 1 万 token，最高 32000 字符，逐字节固定、无随机源），只有最后一句 user 消息带「轮次 + nonce」在变；
+- **吃 token 快**：输入大（~1 万 token）、输出小（`max_tokens 16`，只回一个 `OK`）、默认 4 并发 + 100ms 间隔 → 缓存命中下每分钟可吃上百万 token；
 - 上游的 prefix cache 只需为第一条请求付一次 `cache_creation`，之后几乎全部 `cache_read` 命中；
 - 实时大仪表盘显示 **缓存命中率 %** + 近 80 次缓存率曲线 + 请求数 / 速度 / 用时 / 成功率；
 - 可暂停、继续、停止、限制请求数；支持并发、模型轮换、后台前台服务保活；
@@ -70,10 +71,10 @@
 | 协议 | OpenAI 兼容 | 也可选 Anthropic Messages |
 | Base URL | `https://api.openai.com/v1` | 会自动补全 `/chat/completions` 或 `/v1/messages` |
 | 模型 | `gpt-4o-mini` | 逗号分隔可填多个；打开「多模型轮换」后按请求轮流 |
-| 固定前缀长度 | 12000 字符 | 越大缓存命中部分越多（同时上下文也更长），范围 2000–32000 |
-| max_tokens | 512 | 每次输出上限（1–32000）；≥128 时提示词会让模型写约 max_tokens/2 字的短文，把输出 token 真正烧起来 |
-| 并发请求 | 2 | 并发过高可能让缓存未写入就并发 miss，建议 1–4 |
-| 请求间隔 | 250 ms | 0–2000 ms |
+| 固定前缀长度 | 16000 字符（≈ 1 万 token） | 越大每次吃的输入 token 越多，范围 2000–32000 |
+| max_tokens | 16 | 每次输出上限（1–32000）。默认 16：提示词让模型只回一个 `OK` —— **输入大（前缀 ~1 万 token）、输出小（1–2 token）**，快且便宜 |
+| 并发请求 | 4 | 配合极小输出，4 并发 + 100ms 间隔 ≈ 每分钟上百万 token（视上游延迟） |
+| 请求间隔 | 100 ms | 0–2000 ms |
 | 请求上限 | 无限 | 留空 = 一直烧 |
 | Token 上限 | 无限 | 输入 + 输出总 token 达到后自动停火 |
 | 时长上限 | 无限 | 运行达到指定分钟后自动停火 |

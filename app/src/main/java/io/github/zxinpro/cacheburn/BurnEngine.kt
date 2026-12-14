@@ -466,7 +466,7 @@ object BurnEngine {
         while (true) {
             val model = pickModel(c, n)
             lastModel = model
-            val suffix = suffixFor(c, n)
+            val suffix = suffixFor(n)
             val payload = when (c.protocol) {
                 ApiProtocol.OPENAI -> buildOpenAiPayload(c, model, prefix, suffix)
                 ApiProtocol.ANTHROPIC -> buildAnthropicPayload(c, model, prefix, suffix)
@@ -762,15 +762,9 @@ object BurnEngine {
         return if (c.rotateModels) c.models[(n - 1) % c.models.size] else c.models[0]
     }
 
-    /** 请求尾部（每次变化，位于缓存前缀之后）。输出上限大时让模型写一篇短文，把 token 真正烧起来。 */
-    private fun suffixFor(c: BurnConfig, n: Int): String {
-        val nonceStr = nonce(6)
-        return if (c.maxTokens >= 128) {
-            val chars = (c.maxTokens / 2).coerceIn(60, 12000)
-            "Cycle #$n · nonce $nonceStr · 请写一段约 ${chars} 字的中文短文（科幻场景或技术日志，内容自拟），不要复述或引用前面的内容。"
-        } else {
-            "Cycle #$n · nonce $nonceStr · Reply with the single word: OK"
-        }
+    /** 请求尾部（每次变化，位于缓存前缀之后）：只让模型回一个 OK —— 输入大、输出小，快且便宜。 */
+    private fun suffixFor(n: Int): String {
+        return "Cycle #$n · nonce ${nonce(6)} · Reply with the single word: OK"
     }
 
     private fun nonce(len: Int): String {

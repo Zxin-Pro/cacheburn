@@ -124,7 +124,7 @@ fun SettingsScreen(
             .filter { it.isNotEmpty() }
             .ifEmpty { listOf("gpt-4o-mini") },
         prefixChars = prefixChars,
-        maxTokens = maxTokens.toIntOrNull()?.coerceIn(1, 32000) ?: 512,
+        maxTokens = maxTokens.toIntOrNull()?.coerceIn(1, 32000) ?: 16,
         stream = stream,
         concurrency = concurrency,
         intervalMs = intervalMs,
@@ -405,10 +405,10 @@ fun SettingsScreen(
                 )
 
                 Field(
-                    label = "每次输出上限（max_tokens）",
+                    label = "每次输出上限（max_tokens · 建议 ≤32，只回一个 OK）",
                     value = maxTokens,
                     onValueChange = { maxTokens = it.filter { ch -> ch.isDigit() } },
-                    placeholder = "512",
+                    placeholder = "16",
                     keyboardType = KeyboardType.Number,
                 )
                 Spacer(Modifier.height(8.dp))

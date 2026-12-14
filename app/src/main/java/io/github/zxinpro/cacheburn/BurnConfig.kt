@@ -9,13 +9,16 @@ data class BurnConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val models: List<String> = listOf("gpt-4o-mini"),
-    /** 固定前缀的字符数（中英混合，约 0.62 token / 字符）。 */
-    val prefixChars: Int = 12000,
-    val maxTokens: Int = 512,
+    /** 固定前缀的字符数（中英混合，约 0.62 token / 字符）。默认 16000 ≈ 1 万 token 输入。 */
+    val prefixChars: Int = 16000,
+    /** 每次输出上限。默认 16：只让模型回一个 OK —— 输入大、输出小，快且便宜。 */
+    val maxTokens: Int = 16,
     /** SSE 流式输出（stream: true）；关闭则使用普通一次性响应。 */
     val stream: Boolean = true,
-    val concurrency: Int = 2,
-    val intervalMs: Int = 250,
+    /** 并发请求数。默认 4：配合极小输出与 ~1 万 token 前缀，一分钟可吃下百万 token。 */
+    val concurrency: Int = 4,
+    /** 每个 worker 两次请求之间的间隔（毫秒）。 */
+    val intervalMs: Int = 100,
     /** 0 = 无限。 */
     val maxRequests: Int = 0,
     /** 408 / 429 / 5xx / 网络错误时的自动重试次数。 */
@@ -50,16 +53,27 @@ object ConfigStore {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .ifEmpty { d.models }
+        var maxTokens = p.getInt("maxTokens", d.maxTokens)
+        var prefixChars = p.getInt("prefixChars", d.prefixChars)
+        var concurrency = p.getInt("concurrency", d.concurrency)
+        var intervalMs = p.getInt("intervalMs", d.intervalMs)
+        if (p.getInt("schema", 1) < 3) {
+            // 旧版默认（长输出 / 慢速）一次性迁移为新默认：输入大、输出小、吃得快
+            if (maxTokens >= 128) maxTokens = d.maxTokens
+            if (prefixChars == 12000) prefixChars = d.prefixChars
+            if (concurrency == 2) concurrency = d.concurrency
+            if (intervalMs == 250) intervalMs = d.intervalMs
+        }
         return BurnConfig(
             protocol = protocol,
             baseUrl = p.getString("baseUrl", d.baseUrl) ?: d.baseUrl,
             apiKey = p.getString("apiKey", d.apiKey) ?: d.apiKey,
             models = models,
-            prefixChars = p.getInt("prefixChars", d.prefixChars),
-            maxTokens = p.getInt("maxTokens", d.maxTokens),
+            prefixChars = prefixChars,
+            maxTokens = maxTokens,
             stream = p.getBoolean("stream", d.stream),
-            concurrency = p.getInt("concurrency", d.concurrency),
-            intervalMs = p.getInt("intervalMs", d.intervalMs),
+            concurrency = concurrency,
+            intervalMs = intervalMs,
             maxRequests = p.getInt("maxRequests", d.maxRequests),
             maxRetries = p.getInt("maxRetries", d.maxRetries),
             stopAfterTokens = p.getLong("stopAfterTokens", d.stopAfterTokens),
@@ -92,6 +106,7 @@ object ConfigStore {
             .putBoolean("keepAlive", c.keepAlive)
             .putBoolean("keepWarm", c.keepWarm)
             .putBoolean("keepScreenOn", c.keepScreenOn)
+            .putInt("schema", 3)
             .apply()
     }
 }
