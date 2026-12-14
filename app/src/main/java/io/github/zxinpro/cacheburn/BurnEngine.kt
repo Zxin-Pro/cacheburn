@@ -51,6 +51,7 @@ data class BurnStats(
     val completionTokens: Long = 0L,
     val elapsedMs: Long = 0L,
     val currentModel: String = "—",
+    val inFlight: Int = 0,
 ) {
     val requests: Long get() = ok + err
     val cacheRate: Float
@@ -87,7 +88,7 @@ object BurnEngine {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(150, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
@@ -103,6 +104,7 @@ object BurnEngine {
     private val startAt = AtomicLong(0)
     private val lastActivityAt = AtomicLong(0)
     private val warmGuard = AtomicBoolean(false)
+    private val inFlightCount = AtomicInteger(0)
 
     @Volatile
     private var streamUsageSupported = true
@@ -167,7 +169,14 @@ object BurnEngine {
                 log(LogLevel.INFO, "固定前缀就绪 · ${prefix.length} 字符 ≈ ${PrefixFactory.estimateTokens(prefix)} tok")
 
                 // 预热：第一条请求负责在上游建立 prefix cache（cache_creation）
-                sendOne(c, prefix, seq.incrementAndGet(), warmup = true)
+                // 固定用极小的输出上限，避免慢模型 / 长输出时预热要等很久才开始发并发请求
+                log(LogLevel.INFO, "开始预热 · 建立前缀缓存…")
+                sendOne(
+                    c.copy(maxTokens = minOf(c.maxTokens, 16)),
+                    prefix,
+                    seq.incrementAndGet(),
+                    warmup = true,
+                )
 
                 coroutineScope {
                     repeat(c.concurrency.coerceIn(1, 32)) { id ->
@@ -477,6 +486,7 @@ object BurnEngine {
 
             val call = http.newCall(builder.post(payload.toRequestBody(JSON_MEDIA)).build())
             activeCalls[call] = true
+            inFlightCount.incrementAndGet()
             var retry = false
             var retryWaitMs = -1L
             var retryReason = ""
@@ -521,6 +531,7 @@ object BurnEngine {
                 }
             } finally {
                 activeCalls.remove(call)
+                inFlightCount.decrementAndGet()
                 lastActivityAt.set(SystemClock.elapsedRealtime())
             }
 
@@ -582,12 +593,14 @@ object BurnEngine {
             val line = source.readUtf8Line() ?: break
             if (!line.startsWith("data:")) continue
             val data = line.removePrefix("data:").trim()
-            if (data.isEmpty() || data == "[DONE]") continue
+            if (data.isEmpty()) continue
+            if (data == "[DONE]") break
             val obj = try {
                 JSONObject(data)
             } catch (_: Exception) {
                 continue
             }
+            if (protocol == ApiProtocol.ANTHROPIC && obj.optString("type") == "message_stop") break
             if (protocol == ApiProtocol.ANTHROPIC) {
                 val u1 = obj.optJSONObject("message")?.optJSONObject("usage")
                 if (u1 != null) {
@@ -832,6 +845,7 @@ object BurnEngine {
             completionTokens = completionTokens.get(),
             elapsedMs = elapsed,
             currentModel = lastModel,
+            inFlight = inFlightCount.get(),
         )
     }
 

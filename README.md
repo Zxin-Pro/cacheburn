@@ -9,7 +9,7 @@
 
 **通用**：支持任意 OpenAI 兼容端点（`/v1/chat/completions`）以及 Anthropic Messages 端点（`/v1/messages`），不绑定任何中转站。API Key 只保存在本机。
 
-📦 **下载 APK**：[Releases · v2.0.1](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
+📦 **下载 APK**：[Releases · v2.0.2](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
 
 ---
 

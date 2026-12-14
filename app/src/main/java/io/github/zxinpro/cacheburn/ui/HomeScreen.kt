@@ -156,7 +156,12 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StripCell("请求", fmtCount(stats.requests), Mint, Modifier.weight(1f))
                     StripDivider()
-                    StripCell("速度 次/秒", String.format(Locale.US, "%.2f", stats.requestsPerSec), Amber, Modifier.weight(1.1f))
+                    StripCell(
+                        label = if (stats.inFlight > 0) "速度·进行中 ${stats.inFlight}" else "速度 次/秒",
+                        value = String.format(Locale.US, "%.2f", stats.requestsPerSec),
+                        color = Amber,
+                        modifier = Modifier.weight(1.15f),
+                    )
                     StripDivider()
                     StripCell("用时", fmtElapsed(stats.elapsedMs), Cyan, Modifier.weight(1f))
                     StripDivider()
