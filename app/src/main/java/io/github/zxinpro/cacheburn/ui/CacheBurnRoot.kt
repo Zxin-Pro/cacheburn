@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -39,6 +40,10 @@ fun CacheBurnRoot() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    BackHandler(enabled = screen == Screen.SETTINGS) {
+        screen = Screen.HOME
+    }
 
     LaunchedEffect(state) {
         view.keepScreenOn = state == EngineState.RUNNING
