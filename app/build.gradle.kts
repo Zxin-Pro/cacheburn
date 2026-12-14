@@ -12,15 +12,31 @@ android {
         applicationId = "io.github.zxinpro.cacheburn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 5
+        versionName = "2.0.1"
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    // 所有构建（debug / release）统一使用仓库内置的固定发布签名。
+    // 这样每个版本的 APK 签名一致，后续版本可以直接覆盖安装升级。
+    signingConfigs {
+        create("fixed") {
+            storeFile = rootProject.file("signing/cacheburn.p12")
+            storeType = "PKCS12"
+            storePassword = "cacheburn"
+            keyAlias = "cacheburn"
+            keyPassword = "cacheburn"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
+            signingConfig = signingConfigs.getByName("fixed")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -9,7 +9,7 @@
 
 **通用**：支持任意 OpenAI 兼容端点（`/v1/chat/completions`）以及 Anthropic Messages 端点（`/v1/messages`），不绑定任何中转站。API Key 只保存在本机。
 
-📦 **下载 APK**：[Releases · v2.0.0](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
+📦 **下载 APK**：[Releases · v2.0.1](https://github.com/Zxin-Pro/cacheburn/releases/latest)（`app-debug.apk`，约 11 MB，minSdk 26 / Android 8.0+）
 
 ---
 
@@ -128,6 +128,14 @@ app/src/test/java/io/github/zxinpro/cacheburn/
 CI 会在打包前跑 `./gradlew testDebugUnitTest assembleDebug`。
 
 ---
+
+## 签名与更新
+
+- 所有构建（`debug` 与 `release`）统一使用仓库内置的**固定发布签名** `signing/cacheburn.p12`
+  （PKCS12，别名 / 口令均为 `cacheburn`，证书 `CN=CacheBurn, O=Zxin-Pro, C=CN`，有效期至 2054 年）。
+- 因此 **v2.0.1 及之后的所有版本签名一致，可以直接覆盖安装升级**，不会再出现「签名不一致/装不上」。
+- 注意：v2.0.0 及更早的 APK 由 CI 临时 debug 密钥签名（每次构建都在变），从它们升级到 v2.0.1 需要**先卸载旧版一次**，之后就不用再卸了。
+- CI 打包后会执行 `apksigner verify --print-certs` 校验签名，证书不是 `CN=CacheBurn` 就直接失败。
 
 ## 合规声明
 

@@ -45,6 +45,13 @@ jobs:
       - name: Run unit tests and build debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
 
+      - name: Verify APK signature (must be the fixed CacheBurn key)
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | tail -1)
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          "$APKSIGNER" verify --print-certs "$APK" | head -12
+          "$APKSIGNER" verify --print-certs "$APK" | grep -q "CN=CacheBurn" 
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
