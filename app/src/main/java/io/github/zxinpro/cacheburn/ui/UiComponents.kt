@@ -554,6 +554,7 @@ fun Field(
     keyboardType: KeyboardType = KeyboardType.Text,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
+    singleLine: Boolean = true,
 ) {
     OutlinedTextField(
         value = value,
@@ -565,7 +566,7 @@ fun Field(
                 Text(placeholder, color = TextLow, fontSize = 13.sp)
             }
         },
-        singleLine = true,
+        singleLine = singleLine,
         shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         visualTransformation = visualTransformation,

@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,6 +29,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,6 +40,9 @@ enum class EngineState { IDLE, RUNNING, PAUSED }
 
 fun protocolLabel(p: ApiProtocol): String =
     if (p == ApiProtocol.OPENAI) "OpenAI 兼容" else "Anthropic 协议"
+
+/** 并发上限（同时最多这么多路请求）。 */
+const val MAX_CONCURRENCY = 64
 
 enum class LogLevel { INFO, OK, WARN, ERR }
 
@@ -86,11 +92,18 @@ object BurnEngine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** worker 专用线程池：避开 Dispatchers.IO 默认 64 线程的 parallelism 限制，并发再高也不排队。 */
+    private val workerDispatcher = Executors.newCachedThreadPool { r ->
+        Thread(r, "burn-worker").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(300, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        // 默认连接池只留 5 条空闲连接：并发 > 5 时会不停关连接重开、反复 TLS 握手
+        .connectionPool(ConnectionPool(MAX_CONCURRENCY + 8, 5, TimeUnit.MINUTES))
         .build()
 
     private val activeCalls = ConcurrentHashMap<Call, Boolean>()
@@ -179,8 +192,8 @@ object BurnEngine {
                 )
 
                 coroutineScope {
-                    repeat(c.concurrency.coerceIn(1, 32)) { id ->
-                        launch { worker(id, c, prefix) }
+                    repeat(c.concurrency.coerceIn(1, MAX_CONCURRENCY)) { id ->
+                        launch(workerDispatcher) { worker(id, c, prefix) }
                     }
                 }
 
@@ -476,10 +489,12 @@ object BurnEngine {
                 .url(resolveUrl(c))
                 .header("Content-Type", "application/json")
                 .header("User-Agent", "CacheBurn/1.0 (Android)")
+            val pool = c.keyPool()
+            val key = if (pool.isEmpty()) "" else pool[((n - 1).toLong() % pool.size).toInt()]
             when (c.protocol) {
-                ApiProtocol.OPENAI -> builder.header("Authorization", "Bearer ${c.apiKey}")
+                ApiProtocol.OPENAI -> builder.header("Authorization", "Bearer $key")
                 ApiProtocol.ANTHROPIC -> {
-                    builder.header("x-api-key", c.apiKey)
+                    builder.header("x-api-key", key)
                     builder.header("anthropic-version", "2023-06-01")
                 }
             }

@@ -49,6 +49,7 @@ import io.github.zxinpro.cacheburn.BuildConfig
 import io.github.zxinpro.cacheburn.BurnConfig
 import io.github.zxinpro.cacheburn.BurnEngine
 import io.github.zxinpro.cacheburn.EngineState
+import io.github.zxinpro.cacheburn.MAX_CONCURRENCY
 import io.github.zxinpro.cacheburn.UpdateChecker
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -79,11 +80,12 @@ fun SettingsScreen(
     var protocol by remember { mutableStateOf(config.protocol) }
     var baseUrl by remember { mutableStateOf(config.baseUrl) }
     var apiKey by remember { mutableStateOf(config.apiKey) }
+    var extraKeys by remember { mutableStateOf(config.extraKeys.joinToString("\n")) }
     var modelsText by remember { mutableStateOf(config.models.joinToString(", ")) }
     var prefixChars by remember { mutableIntStateOf(config.prefixChars.coerceIn(2000, 32000)) }
     var maxTokens by remember { mutableStateOf(config.maxTokens.toString()) }
     var stream by remember { mutableStateOf(config.stream) }
-    var concurrency by remember { mutableIntStateOf(config.concurrency.coerceIn(1, 16)) }
+    var concurrency by remember { mutableIntStateOf(config.concurrency.coerceIn(1, MAX_CONCURRENCY)) }
     var intervalMs by remember { mutableIntStateOf(config.intervalMs.coerceIn(0, 2000)) }
     var maxRequests by remember {
         mutableStateOf(if (config.maxRequests <= 0) "" else config.maxRequests.toString())
@@ -119,6 +121,9 @@ fun SettingsScreen(
         protocol = protocol,
         baseUrl = baseUrl.trim(),
         apiKey = apiKey.trim(),
+        extraKeys = extraKeys.split(",", "，", "\n", " ")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() },
         models = modelsText.split(",", "，")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -287,6 +292,15 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Field(
+                    label = "多 Key 池（可选 · 每行一个 · 按请求轮询，摊薄单 Key 限流）",
+                    value = extraKeys,
+                    onValueChange = { extraKeys = it; probe = null },
+                    placeholder = "sk-aaa\nsk-bbb",
+                    singleLine = false,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Field(
                     label = "模型（逗号分隔，可多选轮换）",
                     value = modelsText,
                     onValueChange = { modelsText = it; probe = null },
@@ -393,6 +407,33 @@ fun SettingsScreen(
                 SectionLabel("燃 烧 参 数")
                 Spacer(Modifier.height(8.dp))
 
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple("标准", 16000, 8),
+                        Triple("高速", 24000, 24),
+                        Triple("极速", 32000, MAX_CONCURRENCY),
+                    ).forEach { (name, chars, conc) ->
+                        ProtocolChip(
+                            text = name,
+                            selected = prefixChars == chars && concurrency == conc && intervalMs == 0,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                prefixChars = chars
+                                concurrency = conc
+                                intervalMs = 0
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "一键预设（前缀 / 并发 / 间隔）：标准 16000·8·0ms · 高速 24000·24·0ms · 极速 32000·64·0ms",
+                    color = TextLow,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+
                 SliderRow(
                     title = "固定前缀长度",
                     valueText = "${prefixChars} 字符 ≈ ${(prefixChars * 0.62f).toInt()} tok",
@@ -417,9 +458,9 @@ fun SettingsScreen(
                     title = "并发请求",
                     valueText = "$concurrency 路",
                     value = concurrency.toFloat(),
-                    range = 1f..16f,
-                    steps = 14,
-                    onChange = { v -> concurrency = v.roundToInt().coerceIn(1, 16) },
+                    range = 1f..MAX_CONCURRENCY.toFloat(),
+                    steps = MAX_CONCURRENCY - 2,
+                    onChange = { v -> concurrency = v.roundToInt().coerceIn(1, MAX_CONCURRENCY) },
                 )
                 SliderRow(
                     title = "请求间隔",
